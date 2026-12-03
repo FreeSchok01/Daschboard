@@ -12,6 +12,7 @@ import streamlit as st
 from firebase_admin import db
 
 from privacy_security import is_valid_twitch_id
+from shop import feature_required_tier, owned_features
 
 TZ = ZoneInfo("Europe/Berlin")
 SERVER_TS = {".sv": "timestamp"}
@@ -251,9 +252,10 @@ def _navigate(param):
     st.rerun()
 
 
-def _tool_grid():
+def _tool_grid(tid, username):
     st.markdown("### Alle Werkzeuge")
-    st.caption("Private Einträge bleiben deinem Streamer-Konto zugeordnet.")
+    st.caption("Private Einträge bleiben deinem Streamer-Konto zugeordnet. Lizenzpflichtige Werkzeuge zeigen ihren Freigabestatus.")
+    granted = owned_features(tid)
     for start in range(0, len(TOOLS), 2):
         cols = st.columns(2)
         for col, (key, title, desc) in zip(cols, TOOLS[start:start + 2]):
@@ -261,7 +263,16 @@ def _tool_grid():
                 with st.container(border=True):
                     st.markdown(f"#### {title}")
                     st.caption(desc)
-                    if st.button("Werkzeug öffnen →", key=f"sd_suite_launch_{key}", use_container_width=True):
+                    required_feature = "panel.mod_basic" if key in {"modlog", "modteam"} else None
+                    required_tier = feature_required_tier(required_feature) if required_feature else None
+                    if required_feature and required_feature not in granted:
+                        st.warning(f"🔒 {required_tier or 'SILBER'} erforderlich")
+                        st.link_button(
+                            f"{required_tier or 'SILBER'} freischalten",
+                            "/?u=" + urllib.parse.quote(str(username or "")),
+                            use_container_width=True,
+                        )
+                    elif st.button("Werkzeug öffnen →", key=f"sd_suite_launch_{key}", use_container_width=True):
                         _navigate(key)
 
 
@@ -308,7 +319,7 @@ def _ideas(tid, username):
             if z.button("Löschen", key=f"sd_idea_delete_{key}", use_container_width=True):
                 try: db.reference(f"{root}/{key}").delete(); st.rerun()
                 except Exception: _err()
-    st.divider(); _tool_grid()
+    st.divider(); _tool_grid(tid, username)
 
 
 def _bracket_rounds(tournament):
