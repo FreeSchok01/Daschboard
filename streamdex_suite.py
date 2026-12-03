@@ -5,7 +5,7 @@ import io
 import re
 import secrets
 from datetime import date, datetime
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -269,7 +269,7 @@ def _tool_grid(tid, username):
                         st.warning(f"🔒 {required_tier or 'SILBER'} erforderlich")
                         st.link_button(
                             f"{required_tier or 'SILBER'} freischalten",
-                            "/?u=" + urllib.parse.quote(str(username or "")),
+                            "/?u=" + quote(str(username or "")),
                             use_container_width=True,
                         )
                     elif st.button("Werkzeug öffnen →", key=f"sd_suite_launch_{key}", use_container_width=True):
