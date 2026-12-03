@@ -352,6 +352,35 @@ def owned_features(tid):
     return active_features(tid)
 
 
+# Zentrale Paket-Rechte: GOLD enthält alle SILBER-Rechte plus die exklusiven GOLD-Funktionen.
+SILVER_FEATURES = frozenset(PRODUCT_CATALOG["license_silver"]["features"])
+GOLD_FEATURES = frozenset(PRODUCT_CATALOG["license_gold"]["features"])
+GOLD_ONLY_FEATURES = GOLD_FEATURES - SILVER_FEATURES
+
+
+def license_tier(features):
+    """Ermittelt FREE, SILBER oder GOLD ausschließlich anhand aktiver Lizenzrechte."""
+    granted = set(features or ())
+    if GOLD_FEATURES.issubset(granted):
+        return "GOLD"
+    if SILVER_FEATURES.issubset(granted):
+        return "SILBER"
+    return "FREE"
+
+
+def feature_required_tier(feature):
+    """Liefert die kleinste Lizenzstufe für ein Paket-Feature; None = kein Paket-Feature."""
+    if feature in GOLD_ONLY_FEATURES:
+        return "GOLD"
+    if feature in SILVER_FEATURES:
+        return "SILBER"
+    return None
+
+
+def feature_is_unlocked(features, feature):
+    return str(feature) in set(features or ())
+
+
 def duration_price(item, months):
     prices = item.get("duration_prices") if isinstance(item.get("duration_prices"), dict) else {}
     key = "lifetime" if int(months) == 0 else str(int(months))
@@ -505,10 +534,10 @@ def shop_settings():
     return db.reference("shop/settings").get() or {}
 
 
-def owned_games(tid):
+def owned_games(tid, features=None):
     """Legacy game IDs derived only from purchase entitlements or an active Free Week."""
-    features = owned_features(tid)
-    return {FEATURE_GAMES[feature] for feature in features if feature in FEATURE_GAMES}
+    granted = set(features) if features is not None else owned_features(tid)
+    return {FEATURE_GAMES[feature] for feature in granted if feature in FEATURE_GAMES}
 
 
 def _se():
