@@ -19,7 +19,10 @@ from firebase_admin import db
 from beta_apply import _apply_form, render_logged_in_beta_status
 from downloads import (beta_link, lurk_repo, render_member_downloads, render_public_downloads,
                        settings as download_settings, update_notice)
-from shop import owned_games, CSS
+from shop import (
+    CSS, FEATURE_LABELS, GOLD_ONLY_FEATURES, SILVER_FEATURES,
+    feature_required_tier, license_tier, owned_features, owned_games,
+)
 from events import render_event_manager
 from planner import render_planner
 from radar import render_radar
@@ -44,6 +47,49 @@ from privacy_security import (
 
 TZ = ZoneInfo("Europe/Berlin")
 SERVER_TS = {".sv": "timestamp"}
+
+
+def _render_feature_lock(feature, title, description, features, twitch_username):
+    """Stoppt den Aufruf eines Premium-Bereichs, wenn die passende Lizenz fehlt."""
+    granted = set(features or ())
+    if feature in granted:
+        return False
+    required = feature_required_tier(feature) or "SILBER"
+    with st.container(border=True):
+        st.markdown(f"### 🔒 {html.escape(title)}")
+        st.info(f"Dieser Bereich ist in deiner aktuellen FREE-Lizenz gesperrt. **{required}** schaltet ihn frei.")
+        st.write(description)
+        shop_url = "/?u=" + urllib.parse.quote(str(twitch_username or ""))
+        st.link_button(f"{required} im Shop freischalten", shop_url, type="primary", use_container_width=True)
+    return True
+
+
+def _render_license_overview(features, twitch_username):
+    """Zeigt aktive Lizenzstufe und den Freigabestatus der Paket-Funktionen."""
+    granted = set(features or ())
+    tier = license_tier(granted)
+    silver_count = sum(feature in granted for feature in SILVER_FEATURES)
+    gold_count = sum(feature in granted for feature in GOLD_ONLY_FEATURES)
+    st.markdown("### 🔐 Deine StreamDex-Lizenz")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Aktuelle Lizenz", tier)
+    c2.metric("SILBER-Funktionen", f"{silver_count}/{len(SILVER_FEATURES)}")
+    c3.metric("GOLD-Extras", f"{gold_count}/{len(GOLD_ONLY_FEATURES)}")
+    if tier == "GOLD":
+        st.success("Alle SILBER- und GOLD-Funktionen sind für deinen Kanal freigeschaltet.")
+    elif tier == "SILBER":
+        st.info("Alle SILBER-Funktionen sind freigeschaltet. Die zusätzlichen GOLD-Funktionen sind noch gesperrt.")
+        st.link_button("🥇 Auf GOLD upgraden", "/?u=" + urllib.parse.quote(str(twitch_username or "")), type="primary")
+    else:
+        st.info("Du nutzt FREE. SILBER- und GOLD-Funktionen werden nach dem Kauf automatisch freigeschaltet.")
+        st.link_button("🥈 SILBER oder 🥇 GOLD freischalten", "/?u=" + urllib.parse.quote(str(twitch_username or "")), type="primary")
+    with st.expander("Alle Paket-Funktionen und ihr Status"):
+        st.markdown("**SILBER**")
+        for feature in sorted(SILVER_FEATURES):
+            st.write(("✅ " if feature in granted else "🔒 ") + FEATURE_LABELS.get(feature, feature))
+        st.markdown("**Zusätzliche GOLD-Funktionen**")
+        for feature in sorted(GOLD_ONLY_FEATURES):
+            st.write(("✅ " if feature in granted else "🔒 ") + FEATURE_LABELS.get(feature, feature))
 
 STAT_KEYS = {
     "giveaways": "Giveaways gesamt",
@@ -1893,7 +1939,8 @@ def render_streamer_dashboard(games):
     last_seen = presence.get("last_seen")
     is_online = presence.get("status") == "online" and last_seen and (time.time() * 1000 - last_seen) < 150000
 
-    have_games = owned_games(authed_tid)
+    have_features = owned_features(authed_tid)
+    have_games = owned_games(authed_tid, have_features)
     beta_info = db.reference(f"shop/beta/{authed_tid}").get() or {}
     stats_data = db.reference(f"stats/{authed_tid}").get() or {}
 
@@ -1978,6 +2025,15 @@ def render_streamer_dashboard(games):
     _suite_routes = ("ideas", "bracket", "wheel", "wishlist", "quiz", "clips", "goals", "modlog", "modteam")
     _active_suite_tool = next((name for name in _suite_routes if str(st.query_params.get(name, "")) == "1"), None)
     if _active_suite_tool:
+        suite_feature = "panel.mod_basic" if _active_suite_tool in {"modlog", "modteam"} else None
+        if suite_feature and _render_feature_lock(
+            suite_feature,
+            "StreamDex " + ("ModLog" if _active_suite_tool == "modlog" else "ModTeam"),
+            "Moderationsprotokoll und Teamverwaltung gehören zu den SILBER-Mod-Funktionen.",
+            have_features,
+            twitch_username,
+        ):
+            return
         _record_tool_use(authed_tid, _active_suite_tool)
         back_col, _ = st.columns([1, 5])
         if back_col.button("← Zur Dashboard-Übersicht", key=f"suite_back_{_active_suite_tool}"):
@@ -2076,22 +2132,29 @@ def render_streamer_dashboard(games):
 
     # --- Produktbereich: StreamDex Mod Control ---
     with t_mod:
-        from public_products import load_public_products
-        _mod = next((p for p in load_public_products() if p.get("key") == "mod_control"), {})
-        st.markdown(
-            '<div class="sd-section-heading"><div class="sd-section-kicker">STREAMDEX ECOSYSTEM / DESKTOP APP</div>'
-            '<h2>🛡️ StreamDex Mod Control</h2>'
-            '<p>Dein Moderations-Center für einen klaren Überblick über Team, Moderation und wichtige Kanalaktionen.</p></div>',
-            unsafe_allow_html=True,
-        )
-        with st.container(border=True):
-            st.markdown("### " + str(_mod.get("name") or "StreamDex Mod Control"))
-            st.write(_mod.get("description") or "Moderation und Teamverwaltung in einer zentralen Desktop-Anwendung.")
-            st.caption("Status: " + str(_mod.get("status") or "Verfügbar"))
-            if _mod.get("button_url"):
-                st.link_button(str(_mod.get("button_label") or "Download starten"), _mod["button_url"], type="primary")
-            else:
-                st.info("Der Download-Link wird derzeit vorbereitet. Sobald er im Admin-Produktportfolio hinterlegt ist, erscheint hier der Download.")
+        if not _render_feature_lock(
+            "panel.mod_basic",
+            "StreamDex Mod Control",
+            "Das Basis-Mod-Panel und die Moderationswerkzeuge sind Bestandteil von SILBER und GOLD.",
+            have_features,
+            twitch_username,
+        ):
+            from public_products import load_public_products
+            _mod = next((p for p in load_public_products() if p.get("key") == "mod_control"), {})
+            st.markdown(
+                '<div class="sd-section-heading"><div class="sd-section-kicker">STREAMDEX ECOSYSTEM / DESKTOP APP</div>'
+                '<h2>🛡️ StreamDex Mod Control</h2>'
+                '<p>Dein Moderations-Center für einen klaren Überblick über Team, Moderation und wichtige Kanalaktionen.</p></div>',
+                unsafe_allow_html=True,
+            )
+            with st.container(border=True):
+                st.markdown("### " + str(_mod.get("name") or "StreamDex Mod Control"))
+                st.write(_mod.get("description") or "Moderation und Teamverwaltung in einer zentralen Desktop-Anwendung.")
+                st.caption("Status: " + str(_mod.get("status") or "Verfügbar"))
+                if _mod.get("button_url"):
+                    st.link_button(str(_mod.get("button_label") or "Download starten"), _mod["button_url"], type="primary")
+                else:
+                    st.info("Der Download-Link wird derzeit vorbereitet. Sobald er im Admin-Produktportfolio hinterlegt ist, erscheint hier der Download.")
 
     # --- Produktbereich: StreamDex Arcaid ---
     with t_arcaid:
@@ -2131,6 +2194,8 @@ def render_streamer_dashboard(games):
 
     # --- Tab 0: Übersicht ---
     with t_over:
+        _render_license_overview(have_features, twitch_username)
+        st.divider()
         # Beta-Builds ("BETA VERSION V2") haben keine Release-Nummer: Vergleich mit der öffentlichen Release würde falsch warnen
         _upd = None if "beta" in str(app_version).lower() else _update_notice(app_version)
         if _upd:
