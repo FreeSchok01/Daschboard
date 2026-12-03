@@ -1801,7 +1801,7 @@ def admin_shop_panel(games):
     m2.metric("Im Shop aktiv", active_count)
     m3.metric("Vollständig bepreist", f"{configured_count}/{len(items)}")
     st.caption("Ein StreamDex-Download für alle. Du verwaltest hier Produktrechte, Laufzeitpreise und die Sichtbarkeit im Shop.")
-    st.caption("SILBER und GOLD sind Einmalzahlungen mit Lifetime-Freischaltung. Für den Checkout benötigt jedes Paket zusätzlich eine Tebex-Paket-ID unter tebex.packages in den Streamlit-Secrets.")
+    st.caption("FREE · 0,00 €: Basiszugang ohne Kauf. SILBER · 29,99 € Lifetime und GOLD · 59,99 € Lifetime: einmal zahlen, dauerhaft freigeschaltet. Für den Tebex-Checkout braucht jedes Paket zusätzlich eine Tebex-Paket-ID unter tebex.packages in den Streamlit-Secrets.")
     st.markdown("""
     <style>
     .st-key-shop_admin_card_slot [data-testid="stVerticalBlockBorderWrapper"],
