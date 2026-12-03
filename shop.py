@@ -1607,8 +1607,8 @@ def render_shop(games):
         st.session_state.pop("coupon", None)
     have_features = owned_features(tid)
     have = owned_games(tid)
-    all_items = load_items()
-    # Der öffentliche Shop bietet ausschließlich die drei Lizenzstufen an.
+    all_items = load_items(active_only=False)
+    # Der öffentliche Shop bietet ausschließlich die drei Lizenzstufen an; auch deaktivierte Lizenzen bleiben sichtbar.
     items = {key: all_items[key] for key in ("license_silver", "license_gold") if key in all_items}
     if not items:
         st.info("Aktuell gibt es keine aktiven Angebote.")
