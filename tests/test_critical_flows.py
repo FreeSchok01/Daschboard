@@ -848,8 +848,18 @@ def test_v6_shop_catalog_has_the_approved_products_and_term_prices():
         "pack_casino", "pack_abenteuer", "pack_action",
         "bundle_heist", "bundle_progression", "premium_viewer_panel", "bundle_ultimate",
     } <= set(items)
-    assert len(items) == 15
+    assert len(items) == 17
+    assert {"license_silver", "license_gold"} <= set(items)
     assert all(item["active"] is False for item in items.values())
+    assert items["license_silver"]["duration_prices"] == {"lifetime": 29.99}
+    assert items["license_gold"]["duration_prices"] == {"lifetime": 59.99}
+    assert items["license_silver"]["pricing_required"] is False
+    assert items["license_gold"]["pricing_required"] is False
+    assert shop.license_tier(set()) == "FREE"
+    assert shop.license_tier(shop.SILVER_FEATURES) == "SILBER"
+    assert shop.license_tier(shop.GOLD_FEATURES) == "GOLD"
+    assert shop.feature_required_tier("panel.mod_basic") == "SILBER"
+    assert shop.feature_required_tier("tool.stopwatch") == "GOLD"
     assert items["bundle_heist"]["features"] == shop.HEIST_FEATURES
     assert "heist.pickpocket" in items["bundle_heist"]["features"]
     assert items["bundle_progression"]["features"] == shop.PROGRESSION_FEATURES
