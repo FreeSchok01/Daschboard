@@ -58,8 +58,7 @@ FEATURE_LABELS = {
     "panel.mod_basic": "Basis-Mod-Panel", "game.number_guess": "Zahlenraten",
     "tool.stopwatch": "Stempeluhr", "tool.raid_greeter": "Raid-Greeter",
     "panel.viewer_basic": "Basis-Zuschauer-Panel", "store.standard": "Standard-Store",
-    "dbd.wishlist": "Dead-by-Daylight-Wunschliste", "dbd.perk_dice": "Perk-Würfel",
-    "dbd.overlay": "Dead-by-Daylight-Overlay",
+    "dbd.wishlist": "Dead-by-Daylight-Wunschliste",
 }
 GAME_FEATURES = {
     "arena": ["game.arena"], "mining": ["game.mining"], "hilo": ["game.hilo"],
@@ -91,7 +90,7 @@ PRODUCT_CATALOG = {
     "bundle_progression": {"name": "🏆 Community Progression", "desc": "Quests, Erfolge, Haustiere, Sammelalbum und dauerhafter Zuschauerfortschritt.", "kind": "pack", "product_type": "community_bundle", "games": [], "features": PROGRESSION_FEATURES, "sort": 220},
     "premium_viewer_panel": {"name": "🌐 Zuschauer-Panel Plus", "desc": "Premium-Erweiterungen für das kostenlose Zuschauer-Panel: Duelle, Lotterie, Rubbellose und Sparkonto.", "kind": "pack", "product_type": "premium", "games": [], "features": PANEL_PLUS_FEATURES, "sort": 230},
     "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel und Zahlenraten.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess"], "sort": 240, "price": 29.99, "duration_prices": {"lifetime": 29.99}},
-    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Basis-Zuschauer-Panel, Standard-Store sowie Dead-by-Daylight-Wunschliste mit Perk-Würfel und Overlay.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist", "dbd.perk_dice", "dbd.overlay"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
+    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Basis-Zuschauer-Panel, Standard-Store und Dead-by-Daylight-Wunschliste.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
 
@@ -386,8 +385,13 @@ def ensure_catalog_items(games):
         if not isinstance(current.get("duration_prices"), dict):
             patch["duration_prices"] = {}
         if not (current.get("duration_prices") or {}):
-            patch["active"] = False
-            patch["pricing_required"] = True
+            if fresh.get("product_type") == "platform_license":
+                patch["duration_prices"] = dict(fresh.get("duration_prices", {}))
+                patch["price"] = float(fresh.get("price", 0.50))
+                patch["pricing_required"] = False
+            else:
+                patch["active"] = False
+                patch["pricing_required"] = True
         root.child(item_id).update(patch)
         current = dict(current)
         current.update(patch)
@@ -785,8 +789,12 @@ def _card(iid, it, items, have, cart, have_features=None):
     have_features = set(have_features or ())
     pack = it.get("kind") == "pack"
     owned = bool(features) and features <= have_features
-    configured = [(months, label, duration_price(it, months)) for months, label in DURATION_OPTIONS]
-    configured = [(m, label, price) for m, label, price in configured if price is not None]
+    if it.get("product_type") == "platform_license":
+        lifetime_price = duration_price(it, 0)
+        configured = [(0, "Lifetime", lifetime_price)] if lifetime_price is not None else []
+    else:
+        configured = [(months, label, duration_price(it, months)) for months, label in DURATION_OPTIONS]
+        configured = [(m, label, price) for m, label, price in configured if price is not None]
     choices = [months for months, _, _ in configured]
     labels = {months: label for months, label, _ in configured}
 
@@ -1928,7 +1936,8 @@ def admin_shop_panel(games):
                                     st.toast(f"{label} gespeichert.", icon="✅")
                                     st.rerun()
     with st.expander("🧰 Artikel bearbeiten / neu anlegen / Standard-Katalog"):
-        pick = st.selectbox("Artikel", ["➕ Neu"] + list(items), key="shop_pick")
+        editable_items = [key for key, value in items.items() if value.get("product_type") != "platform_license"]
+        pick = st.selectbox("Artikel", ["➕ Neu"] + editable_items, key="shop_pick")
         cur = items.get(pick, {})
         with st.form("shop_item"):
             iid = st.text_input("Artikel-ID (a-z, 0-9, _)", value="" if pick == "➕ Neu" else pick, disabled=pick != "➕ Neu")
