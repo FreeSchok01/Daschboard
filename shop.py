@@ -1550,8 +1550,8 @@ def render_shop(games):
         '<div class="sd-shop-hero">'
         '<div class="sd-shop-eyebrow"><span class="sd-shop-dot"></span> STREAMDEX OS · LIZENZ-SHOP</div>'
         '<h1>Mach deinen Stream <span>interaktiver.</span></h1>'
-        '<p>Stelle dir deinen StreamDex zusammen: einzelne Chat-Games für deinen Kanal oder günstige Packs für das komplette Community-Erlebnis. Einmal auswählen, bequem und sicher bezahlen und direkt in der App nutzen.</p>'
-        '<div class="sd-shop-hero-foot"><span>🎮 Einzelmodule</span><span>🎁 Bundle-Angebote</span><span>⚡ Freischaltung in ca. 1 Minute</span><span>🔐 Sichere Bestellprüfung</span></div>'
+        '<p>Wähle deine StreamDex-Lizenz: FREE, SILBER oder GOLD. Keine Einzelmodule und keine zusätzlichen Pakete – nur drei klare Lizenzstufen.</p>'
+        '<div class="sd-shop-hero-foot"><span>🆓 FREE</span><span>🥈 SILBER</span><span>🥇 GOLD</span><span>🔐 Sichere Zahlung & automatische Freischaltung</span></div>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -1606,7 +1606,10 @@ def render_shop(games):
         st.session_state.pop("download_order_code", None)
         st.session_state.pop("coupon", None)
     have_features = owned_features(tid)
-    have, items = owned_games(tid), load_items()
+    have = owned_games(tid)
+    all_items = load_items()
+    # Der öffentliche Shop bietet ausschließlich die drei Lizenzstufen an.
+    items = {key: all_items[key] for key in ("license_silver", "license_gold") if key in all_items}
     if not items:
         st.info("Aktuell gibt es keine aktiven Angebote.")
         return
@@ -1633,49 +1636,21 @@ def render_shop(games):
             st.session_state["gift_data"] = {"from": gift_from.strip(), "msg": gift_message.strip()}
             st.caption("Der Empfänger bekommt die Freischaltung automatisch nach erfolgreicher Zahlung.")
 
-    st.markdown('<div class="sd-shop-section-title">02 · Module entdecken</div>', unsafe_allow_html=True)
-    st.markdown('<div class="sd-shop-section-sub">Einzelne Games nach Bedarf oder mehrere Module im Pack zum Vorteilspreis.</div>', unsafe_allow_html=True)
-    search_col, hint_col = st.columns([1.2, 1], vertical_alignment="center")
-    search_term = search_col.text_input(
-        "Games suchen",
-        placeholder="Name oder Funktion …",
-        key="shop_search_term",
-    ).strip().lower()
-    hint_col.markdown(
-        '<div class="sd-shop-account-copy">Tipp: Bereits freigeschaltete Module sind markiert und lassen sich nicht versehentlich erneut kaufen.</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown('<div class="sd-shop-section-title">02 · Wähle deine Lizenz</div>', unsafe_allow_html=True)
+    st.markdown('<div class="sd-shop-section-sub">Im StreamDex-Shop gibt es nur FREE, SILBER und GOLD. Alle anderen Einzelmodule und Spielepakete werden hier nicht angeboten.</div>', unsafe_allow_html=True)
     cart = st.session_state.get("cart", [])
-    left, right = st.columns([2.15, 1], gap="large")
-    with left:
-        packs_tab, games_tab = st.tabs(["🎁 Packs & Bundles", "🎮 Einzelne Games"])
-        for tab, kind, columns_count in ((packs_tab, "pack", 2), (games_tab, "game", 2)):
-            with tab:
-                catalog = [
-                    (item_id, item) for item_id, item in items.items()
-                    if item.get("kind", "game") == kind
-                    and (
-                        not search_term
-                        or search_term in item_id.lower()
-                        or search_term in str(item.get("name", "")).lower()
-                        or search_term in str(item.get("desc", "")).lower()
-                    )
-                ]
-                st.markdown(
-                    f'<div class="sd-shop-filter-note">{len(catalog)} Angebot(e) · '
-                    f'{"Bundle-Rabatte" if kind == "pack" else "Einzeln freischaltbare Module"}</div>',
-                    unsafe_allow_html=True,
-                )
-                if not catalog:
-                    st.markdown(
-                        '<div class="sd-shop-empty">Keine passenden Angebote gefunden. Passe deine Suche an.</div>',
-                        unsafe_allow_html=True,
-                    )
-                for row_start in range(0, len(catalog), columns_count):
-                    cols = st.columns(columns_count, gap="medium")
-                    for col, (item_id, item) in zip(cols, catalog[row_start:row_start + columns_count]):
-                        with col:
-                            _card(item_id, item, items, have, cart, have_features)
+    free_col, silver_col, gold_col = st.columns(3, gap="medium")
+    with free_col:
+        with st.container(border=True):
+            st.markdown('<div class="sd-shop-card-top"><span class="sd-shop-kind">KOSTENLOS</span><span class="sd-shop-state">✓ Immer verfügbar</span></div><div class="sd-shop-icon">🆓</div><div class="ct">StreamDex FREE</div><div class="cd">Der kostenlose Einstieg in StreamDex. Kein Kauf und keine Laufzeit.</div><div class="sd-shop-price-row"><div class="price">0,00 <span class="unit">EUR · dauerhaft kostenlos</span></div></div>', unsafe_allow_html=True)
+            st.caption("FREE benötigt keine Bestellung und wird nicht in den Warenkorb gelegt.")
+    with silver_col:
+        if "license_silver" in items:
+            _card("license_silver", items["license_silver"], items, have, cart, have_features)
+    with gold_col:
+        if "license_gold" in items:
+            _card("license_gold", items["license_gold"], items, have, cart, have_features)
+    _, right = st.columns([2.15, 1], gap="large")
     with right:
         if st.session_state.get("order"):
             _order_box()
