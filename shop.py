@@ -50,6 +50,16 @@ FEATURE_LABELS = {
     "progress.levels": "Fortschritt & Level", "progress.daily_rewards": "Tagesbelohnungen",
     "panel.duels": "Panel-Duelle", "panel.lottery": "Tageslotterie", "panel.scratch_cards": "Rubbellose",
     "panel.savings": "Sparkonto", "panel.store_plus": "Erweiterter Zuschauer-Store",
+    "currency.wallet": "Eigene Community-Währung", "currency.passive": "Passive Punktevergabe",
+    "currency.follow": "Punkte für Follows", "currency.sub": "Punkte für Subs",
+    "currency.bits": "Punkte für Bits", "currency.gift": "Punkte verschenken",
+    "overlay.standard": "Standard-Overlays", "overlay.browser_sources": "Browserquellen",
+    "alerts.live": "Live-Alerts", "channel_points.media": "Kanalpunkte-Medien",
+    "panel.mod_basic": "Basis-Mod-Panel", "game.number_guess": "Zahlenraten",
+    "tool.stopwatch": "Stempeluhr", "tool.raid_greeter": "Raid-Greeter",
+    "panel.viewer_basic": "Basis-Zuschauer-Panel", "store.standard": "Standard-Store",
+    "dbd.wishlist": "Dead-by-Daylight-Wunschliste", "dbd.perk_dice": "Perk-Würfel",
+    "dbd.overlay": "Dead-by-Daylight-Overlay",
 }
 GAME_FEATURES = {
     "arena": ["game.arena"], "mining": ["game.mining"], "hilo": ["game.hilo"],
@@ -80,6 +90,8 @@ PRODUCT_CATALOG = {
     "bundle_heist": {"name": "🏦 Heist & Gefängnis", "desc": "Crime- und Community-Spiele inklusive Bank Heist, Zug-Überfall, Schatzkarte, Gefängnis, Ausbruch, Banden, Safe-Knacker und Taschenraub.", "kind": "pack", "product_type": "community_bundle", "games": ["steal"], "features": HEIST_FEATURES, "sort": 210},
     "bundle_progression": {"name": "🏆 Community Progression", "desc": "Quests, Erfolge, Haustiere, Sammelalbum und dauerhafter Zuschauerfortschritt.", "kind": "pack", "product_type": "community_bundle", "games": [], "features": PROGRESSION_FEATURES, "sort": 220},
     "premium_viewer_panel": {"name": "🌐 Zuschauer-Panel Plus", "desc": "Premium-Erweiterungen für das kostenlose Zuschauer-Panel: Duelle, Lotterie, Rubbellose und Sparkonto.", "kind": "pack", "product_type": "premium", "games": [], "features": PANEL_PLUS_FEATURES, "sort": 230},
+    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel und Zahlenraten.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess"], "sort": 240, "price": 29.99, "duration_prices": {"lifetime": 29.99}},
+    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Basis-Zuschauer-Panel, Standard-Store sowie Dead-by-Daylight-Wunschliste mit Perk-Würfel und Overlay.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist", "dbd.perk_dice", "dbd.overlay"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
 
@@ -93,10 +105,11 @@ def default_items(games):
             continue
         items[item_id] = {
             "kind": spec["kind"], "product_type": spec["product_type"],
-            "name": spec["name"], "desc": spec["desc"], "price": 0.50,
+            "name": spec["name"], "desc": spec["desc"], "price": float(spec.get("price", 0.50)),
             "games": product_games, "features": list(spec["features"]),
             "active": False, "sort": spec["sort"], "download_url": "",
-            "duration_prices": {}, "pricing_required": True,
+            "duration_prices": dict(spec.get("duration_prices", {})),
+            "pricing_required": not bool(spec.get("duration_prices")),
         }
     return items
 
@@ -1771,14 +1784,16 @@ def admin_shop_panel(games):
 
     st.subheader("💶 Preise & Sichtbarkeit")
     game_items = [(k, v) for k, v in items.items() if v.get("kind", "game") == "game"]
-    pack_items = [(k, v) for k, v in items.items() if v.get("kind") == "pack"]
+    license_items = [(k, v) for k, v in items.items() if v.get("product_type") == "platform_license"]
+    pack_items = [(k, v) for k, v in items.items() if v.get("kind") == "pack" and v.get("product_type") != "platform_license"]
     active_count = sum(1 for _, item in items.items() if item.get("active", True))
-    configured_count = sum(1 for _, item in items.items() if isinstance(item.get("duration_prices"), dict) and len(item.get("duration_prices", {})) == 5)
+    configured_count = sum(1 for _, item in items.items() if isinstance(item.get("duration_prices"), dict) and (len(item.get("duration_prices", {})) == 5 or (item.get("product_type") == "platform_license" and duration_price(item, 0) is not None)))
     m1, m2, m3 = st.columns(3)
     m1.metric("Artikel gesamt", len(items))
     m2.metric("Im Shop aktiv", active_count)
-    m3.metric("Mit 5 Laufzeiten", f"{configured_count}/{len(items)}")
-    st.caption("Ein StreamDex-Download für alle. Du verwaltest hier nur Produktrechte, Laufzeitpreise und die Sichtbarkeit im Shop.")
+    m3.metric("Vollständig bepreist", f"{configured_count}/{len(items)}")
+    st.caption("Ein StreamDex-Download für alle. Du verwaltest hier Produktrechte, Laufzeitpreise und die Sichtbarkeit im Shop.")
+    st.caption("SILBER und GOLD sind Einmalzahlungen mit Lifetime-Freischaltung. Für den Checkout benötigt jedes Paket zusätzlich eine Tebex-Paket-ID unter tebex.packages in den Streamlit-Secrets.")
     st.markdown("""
     <style>
     .st-key-shop_admin_card_slot [data-testid="stVerticalBlockBorderWrapper"],
@@ -1813,7 +1828,7 @@ def admin_shop_panel(games):
         filter_col, search_col = st.columns([1, 2], vertical_alignment="bottom")
         item_filter = filter_col.selectbox(
             "Produkttyp",
-            ["Alle Artikel", "🎮 Einzel-Games", "🎁 Packs"],
+            ["Alle Artikel", "🎮 Einzel-Games", "🎁 Packs", "💎 Plattform-Lizenzen"],
             key="shop_admin_item_filter",
         )
         search = search_col.text_input(
@@ -1825,6 +1840,8 @@ def admin_shop_panel(games):
             visible_items = game_items
         elif item_filter == "🎁 Packs":
             visible_items = pack_items
+        elif item_filter == "💎 Plattform-Lizenzen":
+            visible_items = license_items
         else:
             visible_items = list(items.items())
         if search:
@@ -1844,10 +1861,12 @@ def admin_shop_panel(games):
                         with st.container(border=True, key=f"shop_admin_card_{item_id}"):
                             label = str(item.get("name", item_id))
                             kind = item.get("kind", "game")
-                            kind_label = "🎁 PACK" if kind == "pack" else "🎮 EINZEL-GAME"
+                            is_license = item.get("product_type") == "platform_license"
+                            kind_label = "💎 PLATTFORM-LIZENZ" if is_license else ("🎁 PACK" if kind == "pack" else "🎮 EINZEL-GAME")
                             configured_terms = len(item.get("duration_prices", {})) if isinstance(item.get("duration_prices"), dict) else 0
-                            state_label = f"{configured_terms}/5 Laufzeiten konfiguriert"
-                            state_class = "shop-admin-ready" if configured_terms == 5 else "shop-admin-missing"
+                            ready = duration_price(item, 0) is not None if is_license else configured_terms == 5
+                            state_label = ("1/1 Einmalzahlung konfiguriert" if ready else "0/1 Einmalzahlung konfiguriert") if is_license else f"{configured_terms}/5 Laufzeiten konfiguriert"
+                            state_class = "shop-admin-ready" if ready else "shop-admin-missing"
                             st.markdown(
                                 f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap'>"
                                 f"<span class='shop-admin-pill'>{html.escape(kind_label)}</span>"
@@ -1860,43 +1879,48 @@ def admin_shop_panel(games):
                                 st.caption(description)
                             with st.form(f"shop_admin_edit_{item_id}"):
                                 current_prices = item.get("duration_prices") if isinstance(item.get("duration_prices"), dict) else {}
-                                st.caption("Lege für dieses Produkt eigene Preise für jede Laufzeit fest.")
-                                price_cols = st.columns(5)
                                 price_values = {}
-                                for column, (months, duration_label) in zip(price_cols, DURATION_OPTIONS):
-                                    duration_key = "lifetime" if months == 0 else str(months)
-                                    raw_value = current_prices.get(duration_key)
+                                if is_license:
+                                    st.caption("Einmalzahlung: Der Zugang bleibt dauerhaft (Lifetime) freigeschaltet.")
+                                    raw_value = current_prices.get("lifetime")
                                     try:
-                                        default_value = float(raw_value) if raw_value not in (None, "") else None
+                                        default_value = float(raw_value) if raw_value not in (None, "") else float(item.get("price", 0.50))
                                     except (TypeError, ValueError):
-                                        default_value = None
-                                    price_values[duration_key] = column.number_input(
-                                        duration_label + " (€)",
-                                        min_value=0.50,
-                                        max_value=500.00,
-                                        step=0.50,
-                                        value=default_value,
-                                        format="%.2f",
-                                        placeholder="Preis eintragen",
-                                        key=f"shop_admin_price_{item_id}_{duration_key}",
-                                    )
+                                        default_value = 0.50
+                                    price_values["lifetime"] = st.number_input("Lifetime / Einmalzahlung (€)", min_value=0.50, max_value=500.00, step=0.50, value=default_value, format="%.2f", key=f"shop_admin_price_{item_id}_lifetime")
+                                else:
+                                    st.caption("Lege für dieses Produkt eigene Preise für jede Laufzeit fest.")
+                                    price_cols = st.columns(5)
+                                    for column, (months, duration_label) in zip(price_cols, DURATION_OPTIONS):
+                                        duration_key = "lifetime" if months == 0 else str(months)
+                                        raw_value = current_prices.get(duration_key)
+                                        try:
+                                            default_value = float(raw_value) if raw_value not in (None, "") else None
+                                        except (TypeError, ValueError):
+                                            default_value = None
+                                        price_values[duration_key] = column.number_input(
+                                            duration_label + " (€)", min_value=0.50, max_value=500.00,
+                                            step=0.50, value=default_value, format="%.2f",
+                                            placeholder="Preis eintragen", key=f"shop_admin_price_{item_id}_{duration_key}",
+                                        )
                                 active = st.toggle(
                                     "Im Shop sichtbar",
                                     value=bool(item.get("active", False)),
                                     key=f"shop_admin_active_{item_id}",
                                 )
                                 saved = st.form_submit_button(
-                                    "Laufzeitpreise speichern",
+                                    "Einmalzahlung speichern" if is_license else "Laufzeitpreise speichern",
                                     type="primary",
                                     use_container_width=True,
                                 )
                             if saved:
                                 if any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
-                                    st.error("Bitte trage alle fünf Laufzeitpreise zwischen 0,50 € und 500,00 € ein.")
+                                    st.error("Bitte trage " + ("einen Lifetime-Preis" if is_license else "alle fünf Laufzeitpreise") + " zwischen 0,50 € und 500,00 € ein.")
                                 else:
+                                    saved_prices = {key: round(float(value), 2) for key, value in price_values.items()}
                                     patch = {
-                                        "price": float(price_values["1"]),
-                                        "duration_prices": {key: round(float(value), 2) for key, value in price_values.items()},
+                                        "price": float(price_values["lifetime"] if is_license else price_values["1"]),
+                                        "duration_prices": saved_prices,
                                         "pricing_required": False,
                                         "active": bool(active),
                                     }
@@ -1932,7 +1956,7 @@ def admin_shop_panel(games):
             db.reference(f"shop/items/{pick}").delete()
             st.rerun()
         st.divider()
-        ok = st.checkbox("v6-Produktkatalog (8 Einzel-Games + 7 Pakete) neu anlegen. Überschreibt ALLE Artikel und Preise!")
+        ok = st.checkbox("Produktkatalog (8 Einzel-Games + 7 Packs + SILBER + GOLD) neu anlegen. Überschreibt ALLE Artikel und Preise!")
         if st.button("♻️ Standard-Katalog anlegen", disabled=not ok):
             db.reference("shop/items").set(default_items(games))
             st.rerun()
