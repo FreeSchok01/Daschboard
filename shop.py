@@ -815,9 +815,9 @@ def _card(iid, it, items, have, cart, have_features=None):
             chips = '<div class="chips">' + "".join(
                 f"<span>{html.escape(str(name))}</span>" for name in chip_names
             ) + "</div>"
-        category = "PREMIUM" if it.get("product_type") in {"premium", "ultimate"} else ("COMMUNITY-PAKET" if it.get("product_type") == "community_bundle" else ("PACK" if pack else "EINZEL-GAME"))
+        category = ("SILBER · LIFETIME" if iid == "license_silver" else "GOLD · LIFETIME") if it.get("product_type") == "platform_license" else ("PREMIUM" if it.get("product_type") in {"premium", "ultimate"} else ("COMMUNITY-PAKET" if it.get("product_type") == "community_bundle" else ("PACK" if pack else "EINZEL-GAME")))
         category_class = "sd-shop-kind pack" if pack else "sd-shop-kind"
-        icon = "🎁" if pack else next(
+        icon = "💎" if it.get("product_type") == "platform_license" else ("🎁" if pack else next(
             (char for char in str(it.get("name", ""))[:4] if ord(char) > 255),
             "🎮",
         )
