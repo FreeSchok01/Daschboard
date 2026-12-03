@@ -838,10 +838,7 @@ def _card(iid, it, items, have, cart, have_features=None):
             ) + "</div>"
         category = ("SILBER · LIFETIME" if iid == "license_silver" else "GOLD · LIFETIME") if it.get("product_type") == "platform_license" else ("PREMIUM" if it.get("product_type") in {"premium", "ultimate"} else ("COMMUNITY-PAKET" if it.get("product_type") == "community_bundle" else ("PACK" if pack else "EINZEL-GAME")))
         category_class = "sd-shop-kind pack" if pack else "sd-shop-kind"
-        icon = "💎" if it.get("product_type") == "platform_license" else ("🎁" if pack else next(
-            (char for char in str(it.get("name", ""))[:4] if ord(char) > 255),
-            "🎮",
-        )
+        icon = "💎" if it.get("product_type") == "platform_license" else ("🎁" if pack else next((char for char in str(it.get("name", ""))[:4] if ord(char) > 255), "🎮"))
         title = html.escape(str(it.get("name") or iid))
         description = html.escape(str(it.get("desc") or ""))
         status = '<span class="sd-shop-state">✓ Vollständig freigeschaltet</span>' if owned else ""
