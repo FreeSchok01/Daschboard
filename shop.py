@@ -749,6 +749,13 @@ def fulfill(code, manual=False, payment_id=None):
 
         def use(cur):
             if cur:
+                # StreamElements-Tips können bereits unserem Bestellcode zugeordnet
+                # sein, obwohl der vorherige Lauf vor dem Statuswechsel abgebrochen ist.
+                # Dieselbe Bestellung darf dieselbe Tip-ID deshalb idempotent erneut nutzen;
+                # eine andere Bestellung darf diese Zahlung weiterhin niemals übernehmen.
+                existing_order = cur.get("order") if isinstance(cur, dict) else str(cur)
+                if str(existing_order or "").upper() == order_code:
+                    return cur
                 raise _Skip()
             return order_code
         try:
@@ -1614,11 +1621,15 @@ def _order_box(expected_tid=None):
                 type="primary",
                 use_container_width=True,
             )
-            st.caption("Das Code-Feld hat eine Kopierfunktion. StreamElements unterstützt hier kein verlässlich dokumentiertes automatisches Vorbefüllen der Nachricht.")
+            st.caption(
+                f"Öffne StreamElements und sende genau **{price} €** als Tip. "
+                f"Füge den Bestellcode **{code}** in die Nachrichten ein. "
+                "Nach erfolgreicher Zahlung hier auf „Zahlung prüfen & Lizenz aktivieren“ klicken."
+            )
             if expected_tid:
                 _render_order_retry_button(code, key, expected_tid)
             else:
-                if st.button("Zahlung prüfen", type="primary", use_container_width=True):
+                if st.button("Zahlung prüfen & Lizenz aktivieren", type="primary", use_container_width=True):
                     ok, msg = fulfill(code)
                     if ok:
                         st.session_state.pop(key, None)
