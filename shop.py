@@ -2541,6 +2541,16 @@ def admin_shop_panel(games):
 
     now_ms = int(time.time() * 1000)
     shop_tz = ZoneInfo("Europe/Berlin")
+
+    def _shop_order_ts(order):
+        value = order.get("paid_ts") or order.get("ts") or 0
+        if isinstance(value, dict):
+            value = value.get(".sv") or 0
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
     rights_by_user = {}
     overview_rows = []
 
@@ -2609,6 +2619,9 @@ def admin_shop_panel(games):
         elif active_rights:
             package_duration = "Einzelrechte"
             package_label = "Einzelrechte"
+        elif paid_orders and expired_rights:
+            package_duration = "Lizenz abgelaufen"
+            package_label = "ABGELAUFEN"
         elif paid_orders:
             package_duration = "Freischaltung prüfen"
             package_label = "BEZAHLT – KEINE AKTIVEN RECHTE"
@@ -2620,21 +2633,16 @@ def admin_shop_panel(games):
         display_features = ", ".join(FEATURE_LABELS.get(feature, feature) for feature in ordered_features)
         latest_paid = max(
             paid_orders,
-            key=lambda entry: int(
-                (entry[1].get("paid_ts") or entry[1].get("ts") or {}).get(".sv", 0)
-                if isinstance(entry[1].get("paid_ts") or entry[1].get("ts"), dict)
-                else (entry[1].get("paid_ts") or entry[1].get("ts") or 0)
-            ),
+            key=lambda entry: _shop_order_ts(entry[1]),
             default=None,
         )
         latest_paid_label = "–"
         if latest_paid:
-            raw_ts = latest_paid[1].get("paid_ts") or latest_paid[1].get("ts") or 0
-            if isinstance(raw_ts, dict):
-                raw_ts = raw_ts.get(".sv") or 0
             try:
-                latest_paid_label = datetime.fromtimestamp(int(raw_ts) / 1000, shop_tz).strftime("%d.%m.%Y")
-            except (TypeError, ValueError, OSError):
+                latest_paid_label = datetime.fromtimestamp(
+                    _shop_order_ts(latest_paid[1]) / 1000, shop_tz
+                ).strftime("%d.%m.%Y")
+            except (TypeError, ValueError, OSError, OverflowError):
                 latest_paid_label = "Datum unbekannt"
 
         rights_by_user[tid] = {
@@ -2730,18 +2738,18 @@ def admin_shop_panel(games):
             st.markdown("**Bestellverlauf dieses Kontos**")
             account_orders = []
             for code, order in detail["orders"]:
-                raw_ts = order.get("paid_ts") or order.get("ts") or 0
-                if isinstance(raw_ts, dict):
-                    raw_ts = raw_ts.get(".sv") or 0
                 try:
-                    date_label = datetime.fromtimestamp(int(raw_ts) / 1000, shop_tz).strftime("%d.%m.%Y %H:%M")
-                except (TypeError, ValueError, OSError):
+                    date_label = datetime.fromtimestamp(
+                        _shop_order_ts(order) / 1000, shop_tz
+                    ).strftime("%d.%m.%Y %H:%M")
+                except (TypeError, ValueError, OSError, OverflowError):
                     date_label = "–"
                 try:
                     price_label = f"{float(order.get('price') or 0):.2f} €"
                 except (TypeError, ValueError):
                     price_label = str(order.get("price") or "–")
                 account_orders.append({
+                    "_Sortierung": _shop_order_ts(order),
                     "Datum": date_label,
                     "Bestellcode": code,
                     "Artikel": order.get("item_name") or order.get("item") or "–",
@@ -2751,8 +2759,13 @@ def admin_shop_panel(games):
                     "Laufzeit": _order_duration_label(order),
                 })
             if account_orders:
+                account_orders.sort(key=lambda row: row["_Sortierung"], reverse=True)
+                account_orders_df = pd.DataFrame([
+                    {key: value for key, value in row.items() if key != "_Sortierung"}
+                    for row in account_orders
+                ])
                 st.dataframe(
-                    pd.DataFrame(account_orders).sort_values("Datum", ascending=False),
+                    account_orders_df,
                     hide_index=True,
                     use_container_width=True,
                 )
