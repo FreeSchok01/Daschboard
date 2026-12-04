@@ -959,7 +959,7 @@ def test_streamelements_tip_cannot_be_reused_for_another_order(memory_db, monkey
     ok, message = shop.fulfill(order_code)
 
     assert ok is False
-    assert "andere Bestellung" in message
+    assert "anderen Bestellung" in message
     assert memory_db.reference(f"shop/orders/{order_code}/status").get() == "pending"
     assert memory_db.reference("shop/used_tips/tip-123").get() == "SDX-OTHER1"
 
