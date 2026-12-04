@@ -1177,7 +1177,10 @@ def handle_tebex_return(order_code):
     if not isinstance(order, dict):
         return False, "Die StreamDex-Bestellung wurde nicht gefunden."
     if order.get("status") == "paid":
-        return True, f"Diese Bestellung wurde bereits freigeschaltet: {order.get('item_name', order_code)}."
+        # Auch eine bereits bezahlte Bestellung erneut idempotent verbuchen:
+        # So werden fehlende Entitlements repariert, falls der erste Schreibvorgang
+        # nach der Status-Änderung unterbrochen wurde.
+        return fulfill(order_code, manual=True, payment_id=f"tebex:{order.get('tebex_basket_ident') or 'already-paid'}")
     if order.get("status") != "pending" or order.get("payment_provider") != "tebex":
         return False, "Diese Bestellung ist nicht mehr für eine Tebex-Zahlung offen."
     basket_ident = str(order.get("tebex_basket_ident") or "").strip()
@@ -1386,7 +1389,8 @@ def handle_paypal_return(paypal_order_id, payer_id=""):
     if not order_code or not isinstance(order, dict):
         return False, "Die PayPal-Bestellung wurde in StreamDex nicht gefunden."
     if order.get("status") == "paid":
-        return True, f"Diese Bestellung wurde bereits freigeschaltet: {order.get('item_name', order_code)}."
+        # Idempotenter Reparaturlauf fuer bereits bezahlte Bestellungen.
+        return fulfill(order_code, manual=True, payment_id=f"paypal:{paypal_order_id}")
     if order.get("status") != "pending" or order.get("payment_provider") != "paypal":
         return False, "Diese Bestellung ist nicht mehr für eine PayPal-Zahlung offen."
 
