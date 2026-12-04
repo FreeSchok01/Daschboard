@@ -76,6 +76,39 @@ FEATURE_LABELS = {
     "chat.duck_race": "Duck Race",
     "chat.kill_challenge": "Kill Challenge",
 }
+
+
+def feature_db_key(feature):
+    return "f_" + str(feature).encode("utf-8").hex()
+
+
+def decode_feature_db_key(key):
+    value = str(key or "")
+    if value in FEATURE_LABELS:
+        return value
+    if value.startswith("f_"):
+        try:
+            decoded = bytes.fromhex(value[2:]).decode("utf-8")
+            if decoded in FEATURE_LABELS:
+                return decoded
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return value
+
+
+def feature_entitlement_records(tid):
+    if not tid:
+        return {}
+    raw = db.reference(f"shop/entitlements/{tid}").get() or {}
+    records = {}
+    if isinstance(raw, dict):
+        for key, record in raw.items():
+            feature = decode_feature_db_key(key)
+            if feature in FEATURE_LABELS and isinstance(record, dict):
+                records[feature] = record
+    return records
+
+
 GAME_FEATURES = {
     "arena": ["game.arena"], "mining": ["game.mining"], "hilo": ["game.hilo"],
     "slot": ["game.slot"], "megaslot": ["game.megaslot"], "fishing": ["game.fishing"],
@@ -279,11 +312,11 @@ def active_features(tid, now_ms=None, include_free_week=True):
     if not tid:
         return set()
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
-    records = db.reference(f"shop/entitlements/{tid}").get() or {}
+    records = feature_entitlement_records(tid)
     active = set()
     if isinstance(records, dict):
         for feature, record in records.items():
-            if feature not in FEATURE_LABELS or not isinstance(record, dict) or record.get("active") is False:
+            if record.get("active") is False:
                 continue
             if record.get("license_type") == "lifetime":
                 active.add(feature)
@@ -433,7 +466,8 @@ def _apply_order_license(order, order_code, force_lifetime=False):
         created = int(saved.get("created_at_ms") or time.time() * 1000)
         for feature in {str(k) for k in grant.get("features", []) if str(k) in FEATURE_LABELS}:
             result.add(feature)
-            ref = db.reference(f"shop/entitlements/{tid}/{feature}")
+            safe_feature_key = feature_db_key(feature)
+            ref = db.reference(f"shop/entitlements/{tid}/{safe_feature_key}")
             def merge(current, months=months, days=days, source_id=source_id, created=created):
                 current = dict(current) if isinstance(current, dict) else {}
                 sources = current.get("source_orders")
@@ -462,7 +496,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             # Mirror the effective feature record below the existing per-streamer
             # flags node as a fallback for app deployments with narrower Firebase rules.
             mirror_record = ref.get() or {}
-            db.reference(f"game_flags/streamers/{tid}/_features/{feature}").set(mirror_record)
+            db.reference(f"game_flags/streamers/{tid}/_features/{safe_feature_key}").set(mirror_record)
     # Lifetime records are mirrored for compatibility with pre-v6 app builds only.
     for grant in normalized:
         if int(grant.get("duration_months") or 0) == 0 and int(grant.get("duration_days") or 0) == 0:
@@ -504,9 +538,9 @@ def migrate_legacy_paid_orders(tid):
             _apply_order_license(order, str(order_id), force_lifetime=True)
             imported += 1
 
-    entitlements = db.reference(f"shop/entitlements/{tid}").get() or {}
+    entitlements = feature_entitlement_records(tid)
     lifetime_features = {
-        str(feature) for feature, record in (entitlements.items() if isinstance(entitlements, dict) else [])
+        str(feature) for feature, record in entitlements.items()
         if isinstance(record, dict) and record.get("license_type") == "lifetime"
         and record.get("active") is not False
     }
@@ -661,7 +695,7 @@ def _sync_tour_skip_license_access(tid):
 
     if tier in {"SILBER", "GOLD"}:
         required = GOLD_FEATURES if tier == "GOLD" else SILVER_FEATURES
-        records = db.reference(f"shop/entitlements/{tid}").get() or {}
+        records = feature_entitlement_records(tid)
         expiries = []
         for feature in required:
             record = records.get(feature) if isinstance(records, dict) else None
