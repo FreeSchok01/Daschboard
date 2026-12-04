@@ -115,7 +115,7 @@ PRODUCT_CATALOG = {
     "bundle_heist": {"name": "🏦 Heist & Gefängnis", "desc": "Crime- und Community-Spiele inklusive Bank Heist, Zug-Überfall, Schatzkarte, Gefängnis, Ausbruch, Banden, Safe-Knacker und Taschenraub.", "kind": "pack", "product_type": "community_bundle", "games": ["steal"], "features": HEIST_FEATURES, "sort": 210},
     "bundle_progression": {"name": "🏆 Community Progression", "desc": "Quests, Erfolge, Haustiere, Sammelalbum und dauerhafter Zuschauerfortschritt.", "kind": "pack", "product_type": "community_bundle", "games": [], "features": PROGRESSION_FEATURES, "sort": 220},
     "premium_viewer_panel": {"name": "🌐 Zuschauer-Panel Plus", "desc": "Premium-Erweiterungen für das kostenlose Zuschauer-Panel: Duelle, Lotterie, Rubbellose und Sparkonto.", "kind": "pack", "product_type": "premium", "games": [], "features": PANEL_PLUS_FEATURES, "sort": 230},
-    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel, Zahlenraten, Social Media Rotator, Digital Printer, Credits-Design, eigenen Countern, Watchtime und Raffle.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle"], "sort": 240, "price": 29.99, "duration_prices": _license_duration_prices(29.99)},
+    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lizenz mit wählbarer Laufzeit und Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel, Zahlenraten, Social Media Rotator, Digital Printer, Credits-Design, eigenen Countern, Watchtime und Raffle.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle"], "sort": 240, "price": 29.99, "duration_prices": _license_duration_prices(29.99)},
     "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Zuschauer-Panel, Store, DBD-Wunschliste, Ultimate Level Card, temporäre VIPs, Subathon, 24-Stunden-Stream sowie Heist & Gefängnis, Wunschlisten, Turnier, Spielen mit Zuschauern, Snowball Royale, Bingo, Duck Race und Kill Challenge.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist", "overlay.ultimate_level_card", "twitch.temporary_vips", "twitch.subathon", "twitch.stream24", "heist.bank", "heist.train", "heist.treasure", "heist.casino", "heist.jail", "heist.breakout", "heist.gangs", "heist.safecracker", "heist.pickpocket", "chat.wishlist", "chat.tournament", "chat.viewer_games", "chat.snowball_royale", "chat.bingo", "chat.duck_race", "chat.kill_challenge"], "sort": 250, "price": 59.99, "duration_prices": _license_duration_prices(59.99)},
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
@@ -248,6 +248,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
     result = set()
     for index, grant in enumerate(normalized):
         months = int(grant.get("duration_months") or 0)
+        days = int(grant.get("duration_days") or 0)
         source_id = f"{code}:{grant.get('product_id') or index}"
         created = int(saved.get("created_at_ms") or time.time() * 1000)
         for feature in {str(k) for k in grant.get("features", []) if str(k) in FEATURE_LABELS}:
@@ -284,7 +285,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             db.reference(f"game_flags/streamers/{tid}/_features/{feature}").set(mirror_record)
     # Lifetime records are mirrored for compatibility with pre-v6 app builds only.
     for grant in normalized:
-        if int(grant.get("duration_months") or 0) == 0:
+        if int(grant.get("duration_months") or 0) == 0 and int(grant.get("duration_days") or 0) == 0:
             for game in grant.get("games", []):
                 db.reference(f"game_flags/streamers/{tid}/{game}").set(True)
             for feature in grant.get("features", []):
@@ -1974,12 +1975,12 @@ def admin_shop_panel(games):
                                     key=f"shop_admin_active_{item_id}",
                                 )
                                 saved = st.form_submit_button(
-                                    "Einmalzahlung speichern" if is_license else "Laufzeitpreise speichern",
+                                    "Lizenzpreise speichern" if is_license else "Laufzeitpreise speichern",
                                     type="primary",
                                     use_container_width=True,
                                 )
                             if saved:
-                                if any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
+                                if len(price_values) != len(DURATION_OPTIONS) or any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
                                     st.error("Bitte trage alle sechs Laufzeitpreise zwischen 0,50 € und 500,00 € ein.")
                                 else:
                                     saved_prices = {key: round(float(value), 2) for key, value in price_values.items()}
