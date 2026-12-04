@@ -316,8 +316,61 @@ def active_features(tid, now_ms=None, include_free_week=True):
     return active
 
 
+def _normalize_order_grant_duration(grant, force_lifetime=False):
+    """Accept the stored 7-day, month and Lifetime formats used by shop versions."""
+    if force_lifetime:
+        return 0, 0
+
+    def parse(value, unit):
+        if value is None or value == "":
+            return 0, 0
+        text = str(value).strip().casefold()
+        compact = re.sub(r"[^a-z0-9]+", "", text)
+        if compact in {"7tage", "7tag", "7days", "7day", "7d"}:
+            return 0, 7
+        if compact in {"lifetime", "lebenslang", "unbegrenzt", "dauerhaft"}:
+            return 0, 0
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"Ungültiger Laufzeitwert ({unit}).")
+        if number == -7:
+            return 0, 7
+        if unit == "days":
+            return 0, number
+        return number, 0
+
+    raw_months = grant.get("duration_months", 0)
+    raw_days = grant.get("duration_days", 0)
+    months_from_field, days_from_months = parse(raw_months, "Monate")
+    months_from_days, days_from_field = parse(raw_days, "Tage")
+    months = months_from_field + months_from_days
+    days = days_from_months + days_from_field
+
+    # Manche ältere Gutscheinbestellungen speicherten die Laufzeit als Text.
+    text_term = (
+        grant.get("duration") or grant.get("duration_label")
+        or grant.get("term") or grant.get("laufzeit") or ""
+    )
+    if text_term:
+        _, text_days = parse(text_term, "Laufzeit")
+        if text_days:
+            days = text_days
+            months = 0
+        elif str(text_term).strip().casefold() in {"lifetime", "lebenslang", "unbegrenzt", "dauerhaft"}:
+            months = days = 0
+
+    if days not in {0, 7} or (days and months != 0) or months not in {0, 1, 3, 6, 12}:
+        raise ValueError("Erlaubte Laufzeiten sind 7 Tage, 1, 3, 6 oder 12 Monate sowie Lifetime.")
+    return months, days
+
+
 def _apply_order_license(order, order_code, force_lifetime=False):
-    """Persist a license snapshot and aggregate per-feature active entitlements."""
+    """Persist a license snapshot and aggregate per-feature active entitlements.
+
+    A paid order is fulfilled by its paid status and recorded grant, never by its
+    price. This also applies to 100%-coupon orders with a final amount of 0.00 EUR.
+    """
     tid = str(order.get("tid") or "").strip()
     code = str(order_code or "").strip().upper()
     if not tid or not code or "/" in tid or "/" in code:
@@ -328,8 +381,8 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             "product_id": "legacy",
             "features": sorted(_order_access_features(order)),
             "games": list(order.get("games", [])) if isinstance(order.get("games"), list) else [],
-            "duration_months": 0 if force_lifetime else int(order.get("duration_months") or 0),
-            "duration_days": 0 if force_lifetime else int(order.get("duration_days") or 0),
+            "duration_months": 0 if force_lifetime else order.get("duration_months", 0),
+            "duration_days": 0 if force_lifetime else order.get("duration_days", 0),
         }]
     normalized = []
     for index, grant in enumerate(grants):
@@ -338,15 +391,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
         features = {str(k) for k in grant.get("features", []) if str(k) in FEATURE_LABELS}
         if not features:
             continue
-        try:
-            months = 0 if force_lifetime else int(grant.get("duration_months") or 0)
-            days = 0 if force_lifetime else int(grant.get("duration_days") or (7 if months == -7 else 0))
-            if months == -7:
-                months = 0
-        except (TypeError, ValueError):
-            raise ValueError("Die Lizenzlaufzeit der Bestellung ist ungültig.")
-        if days not in {0, 7} or (days and months != 0) or months not in {0, 1, 3, 6, 12}:
-            raise ValueError("Erlaubte Laufzeiten sind 7 Tage, 1, 3, 6 oder 12 Monate sowie Lifetime.")
+        months, days = _normalize_order_grant_duration(grant, force_lifetime=force_lifetime)
         normalized.append({"product_id": str(grant.get("product_id") or index), "features": sorted(features),
                            "games": [str(g) for g in grant.get("games", []) if str(g) in GAME_FEATURES],
                            "duration_months": months, "duration_days": days})
@@ -355,9 +400,17 @@ def _apply_order_license(order, order_code, force_lifetime=False):
     license_ref = db.reference(f"shop/licenses/{tid}/{code}")
     payload = {"order_id": code, "name": str(order.get("name") or ""),
                "grants": normalized, "created_at_ms": int(time.time() * 1000)}
-    license_ref.transaction(lambda current: current if isinstance(current, dict) else payload)
+
+    # The paid shop order is the source of truth. Refresh the snapshot's grant
+    # shape on repair instead of reusing a stale/partially written old snapshot.
+    def save_snapshot(current):
+        current = dict(current) if isinstance(current, dict) else {}
+        current.update(order_id=code, name=payload["name"], grants=normalized)
+        current.setdefault("created_at_ms", payload["created_at_ms"])
+        return current
+
+    license_ref.transaction(save_snapshot)
     saved = license_ref.get() or payload
-    normalized = saved.get("grants", normalized) if isinstance(saved, dict) else normalized
     result = set()
     for index, grant in enumerate(normalized):
         months = int(grant.get("duration_months") or 0)
@@ -520,7 +573,7 @@ def sync_paid_order_entitlements(tid):
     if isinstance(orders, dict):
         for order_id, order in orders.items():
             if (not isinstance(order, dict)
-                    or order.get("status") != "paid"
+                    or str(order.get("status") or "").strip().lower() != "paid"
                     or str(order.get("tid") or "").strip() != tid
                     or order.get("item") == "tourskip"):
                 continue
@@ -540,7 +593,8 @@ def sync_paid_order_entitlements(tid):
                     _apply_order_license(order, str(order_id), force_lifetime=not has_duration)
                 synced += 1
             except Exception as exc:
-                errors.append(f"{str(order_id)[:80]}: {type(exc).__name__}")
+                detail = str(exc)[:160] if isinstance(exc, ValueError) else type(exc).__name__
+                errors.append(f"{str(order_id)[:80]}: {detail}")
 
     # Ensure derived SILBER/GOLD side-rights are consistent after the repair.
     try:
