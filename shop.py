@@ -2669,11 +2669,20 @@ def admin_shop_panel(games):
     else:
         status_counts = {
             status: sum(1 for row in overview_rows if row["Aktiver Status"] == status)
-            for status in ("GOLD", "SILBER", "Einzelrechte", "BEZAHLT – KEINE AKTIVEN RECHTE", "FREE")
+            for status in (
+                "GOLD", "SILBER", "Einzelrechte", "BEZAHLT – KEINE AKTIVEN RECHTE",
+                "ABGELAUFEN", "FREE",
+            )
         }
-        metric_cols = st.columns(5)
-        for col, status in zip(metric_cols, ("GOLD", "SILBER", "Einzelrechte", "Rechte prüfen", "FREE")):
-            key = "BEZAHLT – KEINE AKTIVEN RECHTE" if status == "Rechte prüfen" else status
+        metric_cols = st.columns(6)
+        for col, status in zip(
+            metric_cols,
+            ("GOLD", "SILBER", "Einzelrechte", "Rechte prüfen", "Abgelaufen", "FREE"),
+        ):
+            key = (
+                "BEZAHLT – KEINE AKTIVEN RECHTE" if status == "Rechte prüfen"
+                else "ABGELAUFEN" if status == "Abgelaufen" else status
+            )
             col.metric(status, status_counts.get(key, 0))
 
         rights_search = st.text_input(
