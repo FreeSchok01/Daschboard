@@ -59,6 +59,22 @@ FEATURE_LABELS = {
     "tool.stopwatch": "Stempeluhr", "tool.raid_greeter": "Raid-Greeter",
     "panel.viewer_basic": "Basis-Zuschauer-Panel", "store.standard": "Standard-Store",
     "dbd.wishlist": "Dead-by-Daylight-Wunschliste",
+    "overlay.social_rotator": "Social Media Rotator",
+    "overlay.digital_printer": "Digital Printer",
+    "overlay.ultimate_level_card": "Ultimate Level Card",
+    "twitch.temporary_vips": "Temporäre VIPs",
+    "twitch.credits_design": "Credits-Design",
+    "twitch.custom_counters": "Eigene Counter",
+    "twitch.watchtime": "Watchtime",
+    "twitch.subathon": "Subathon",
+    "twitch.stream24": "24-Stunden-Stream",
+    "chat.wishlist": "Wunschlisten",
+    "chat.tournament": "Turnier",
+    "chat.viewer_games": "Spielen mit Zuschauern",
+    "chat.snowball_royale": "Snowball Royale",
+    "chat.bingo": "Bingo",
+    "chat.duck_race": "Duck Race",
+    "chat.kill_challenge": "Kill Challenge",
 }
 GAME_FEATURES = {
     "arena": ["game.arena"], "mining": ["game.mining"], "hilo": ["game.hilo"],
@@ -73,6 +89,17 @@ HEIST_FEATURES = ["heist.bank", "heist.train", "heist.treasure", "heist.casino",
 PROGRESSION_FEATURES = ["progress.daily_quests", "progress.weekly_quests", "progress.achievements", "progress.pets", "progress.album", "progress.levels", "progress.daily_rewards"]
 PANEL_PLUS_FEATURES = ["panel.duels", "panel.lottery", "panel.scratch_cards", "panel.savings", "panel.store_plus"]
 DURATION_OPTIONS = ((1, "1 Monat"), (3, "3 Monate"), (6, "6 Monate"), (12, "12 Monate"), (0, "Lifetime"))
+LICENSE_DURATION_OPTIONS = ((-7, "7 Tage"), (1, "1 Monat"), (3, "3 Monate"), (6, "6 Monate"), (12, "1 Jahr"), (0, "Lifetime"))
+
+
+def _license_duration_prices(lifetime_price):
+    """Leitet feste Lizenzpreise anteilig aus dem Lifetime-Grundpreis ab."""
+    base = Decimal(str(lifetime_price)).quantize(Decimal("0.01"))
+    factors = {"7d": "0.10", "1": "0.20", "3": "0.35", "6": "0.55", "12": "0.80"}
+    prices = {key: str((base * Decimal(factor)).quantize(Decimal("0.01"), rounding="ROUND_DOWN"))
+              for key, factor in factors.items()}
+    prices["lifetime"] = str(base)
+    return prices
 
 PRODUCT_CATALOG = {
     "arena": {"name": "2D-Viewer-Arena", "desc": DESC["arena"], "kind": "game", "product_type": "single_game", "games": ["arena"], "features": GAME_FEATURES["arena"], "sort": 10},
@@ -89,8 +116,8 @@ PRODUCT_CATALOG = {
     "bundle_heist": {"name": "🏦 Heist & Gefängnis", "desc": "Crime- und Community-Spiele inklusive Bank Heist, Zug-Überfall, Schatzkarte, Gefängnis, Ausbruch, Banden, Safe-Knacker und Taschenraub.", "kind": "pack", "product_type": "community_bundle", "games": ["steal"], "features": HEIST_FEATURES, "sort": 210},
     "bundle_progression": {"name": "🏆 Community Progression", "desc": "Quests, Erfolge, Haustiere, Sammelalbum und dauerhafter Zuschauerfortschritt.", "kind": "pack", "product_type": "community_bundle", "games": [], "features": PROGRESSION_FEATURES, "sort": 220},
     "premium_viewer_panel": {"name": "🌐 Zuschauer-Panel Plus", "desc": "Premium-Erweiterungen für das kostenlose Zuschauer-Panel: Duelle, Lotterie, Rubbellose und Sparkonto.", "kind": "pack", "product_type": "premium", "games": [], "features": PANEL_PLUS_FEATURES, "sort": 230},
-    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel und Zahlenraten.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess"], "sort": 240, "price": 29.99, "duration_prices": {"lifetime": 29.99}},
-    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Basis-Zuschauer-Panel, Standard-Store und Dead-by-Daylight-Wunschliste.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
+    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lizenz mit wählbarer Laufzeit und Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel, Zahlenraten, Social Media Rotator, Digital Printer, Credits-Design, eigenen Countern, Watchtime und Raffle.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle"], "sort": 240, "price": 29.99, "duration_prices": _license_duration_prices(29.99)},
+    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Zuschauer-Panel, Store, DBD-Wunschliste, Ultimate Level Card, temporäre VIPs, Subathon, 24-Stunden-Stream sowie Heist & Gefängnis, Wunschlisten, Turnier, Spielen mit Zuschauern, Snowball Royale, Bingo, Duck Race und Kill Challenge.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist", "overlay.ultimate_level_card", "twitch.temporary_vips", "twitch.subathon", "twitch.stream24", "heist.bank", "heist.train", "heist.treasure", "heist.casino", "heist.jail", "heist.breakout", "heist.gangs", "heist.safecracker", "heist.pickpocket", "chat.wishlist", "chat.tournament", "chat.viewer_games", "chat.snowball_royale", "chat.bingo", "chat.duck_race", "chat.kill_challenge"], "sort": 250, "price": 59.99, "duration_prices": _license_duration_prices(59.99)},
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
 
@@ -190,6 +217,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             "features": sorted(_order_access_features(order)),
             "games": list(order.get("games", [])) if isinstance(order.get("games"), list) else [],
             "duration_months": 0 if force_lifetime else int(order.get("duration_months") or 0),
+            "duration_days": 0 if force_lifetime else int(order.get("duration_days") or 0),
         }]
     normalized = []
     for index, grant in enumerate(grants):
@@ -200,13 +228,16 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             continue
         try:
             months = 0 if force_lifetime else int(grant.get("duration_months") or 0)
+            days = 0 if force_lifetime else int(grant.get("duration_days") or (7 if months == -7 else 0))
+            if months == -7:
+                months = 0
         except (TypeError, ValueError):
             raise ValueError("Die Lizenzlaufzeit der Bestellung ist ungültig.")
-        if months not in {0, 1, 3, 6, 12}:
-            raise ValueError("Erlaubte Laufzeiten sind Lifetime, 1, 3, 6 oder 12 Monate.")
+        if days not in {0, 7} or (days and months != 0) or months not in {0, 1, 3, 6, 12}:
+            raise ValueError("Erlaubte Laufzeiten sind 7 Tage, 1, 3, 6 oder 12 Monate sowie Lifetime.")
         normalized.append({"product_id": str(grant.get("product_id") or index), "features": sorted(features),
                            "games": [str(g) for g in grant.get("games", []) if str(g) in GAME_FEATURES],
-                           "duration_months": months})
+                           "duration_months": months, "duration_days": days})
     if not normalized:
         return set()
     license_ref = db.reference(f"shop/licenses/{tid}/{code}")
@@ -218,19 +249,20 @@ def _apply_order_license(order, order_code, force_lifetime=False):
     result = set()
     for index, grant in enumerate(normalized):
         months = int(grant.get("duration_months") or 0)
+        days = int(grant.get("duration_days") or 0)
         source_id = f"{code}:{grant.get('product_id') or index}"
         created = int(saved.get("created_at_ms") or time.time() * 1000)
         for feature in {str(k) for k in grant.get("features", []) if str(k) in FEATURE_LABELS}:
             result.add(feature)
             ref = db.reference(f"shop/entitlements/{tid}/{feature}")
-            def merge(current, months=months, source_id=source_id, created=created):
+            def merge(current, months=months, days=days, source_id=source_id, created=created):
                 current = dict(current) if isinstance(current, dict) else {}
                 sources = current.get("source_orders")
                 sources = dict(sources) if isinstance(sources, dict) else {}
                 if sources.get(source_id):
                     return current
                 now = int(time.time() * 1000)
-                if current.get("license_type") == "lifetime" or months == 0:
+                if current.get("license_type") == "lifetime" or (months == 0 and days == 0):
                     current.update(active=True, license_type="lifetime",
                                    starts_at_ms=min(int(current.get("starts_at_ms") or created), created),
                                    expires_at_ms=None)
@@ -240,8 +272,9 @@ def _apply_order_license(order, order_code, force_lifetime=False):
                     except (TypeError, ValueError):
                         old_expiry = 0
                     start = max(now, old_expiry)
+                    expiry = start + days * 24 * 60 * 60 * 1000 if days else _add_calendar_months_ms(start, months)
                     current.update(active=True, license_type="term", starts_at_ms=int(current.get("starts_at_ms") or start),
-                                   expires_at_ms=_add_calendar_months_ms(start, months))
+                                   expires_at_ms=expiry)
                 sources[source_id] = True
                 current["source_orders"] = sources
                 current["updated_at_ms"] = now
@@ -253,7 +286,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
             db.reference(f"game_flags/streamers/{tid}/_features/{feature}").set(mirror_record)
     # Lifetime records are mirrored for compatibility with pre-v6 app builds only.
     for grant in normalized:
-        if int(grant.get("duration_months") or 0) == 0:
+        if int(grant.get("duration_months") or 0) == 0 and int(grant.get("duration_days") or 0) == 0:
             for game in grant.get("games", []):
                 db.reference(f"game_flags/streamers/{tid}/{game}").set(True)
             for feature in grant.get("features", []):
@@ -383,7 +416,8 @@ def feature_is_unlocked(features, feature):
 
 def duration_price(item, months):
     prices = item.get("duration_prices") if isinstance(item.get("duration_prices"), dict) else {}
-    key = "lifetime" if int(months) == 0 else str(int(months))
+    months = int(months)
+    key = "7d" if months == -7 else ("lifetime" if months == 0 else str(months))
     value = prices.get(key)
     if value in (None, ""):
         if item.get("pricing_required"):
@@ -421,6 +455,20 @@ def ensure_catalog_items(games):
             else:
                 patch["active"] = False
                 patch["pricing_required"] = True
+        if fresh.get("product_type") == "platform_license":
+            current_prices = current.get("duration_prices")
+            current_prices = dict(current_prices) if isinstance(current_prices, dict) else {}
+            try:
+                lifetime = Decimal(str(current_prices.get("lifetime") or fresh.get("price", 0.50)))
+            except Exception:
+                lifetime = Decimal(str(fresh.get("price", 0.50)))
+            merged_prices = _license_duration_prices(lifetime)
+            merged_prices.update(current_prices)
+            merged_prices["lifetime"] = str(lifetime.quantize(Decimal("0.01")))
+            if merged_prices != current_prices:
+                patch["duration_prices"] = merged_prices
+                patch["price"] = float(lifetime)
+                patch["pricing_required"] = False
         root.child(item_id).update(patch)
         current = dict(current)
         current.update(patch)
@@ -620,17 +668,18 @@ def create_cart_order(tid, name, ids, items, coupon="", gift=None, durations=Non
     games = sorted({g for i in ids for g in items[i].get("games", [])})
     licenses = []
     for item_id in ids:
-        months = int(durations.get(item_id, 0))
-        if months not in {0, 1, 3, 6, 12}:
+        selected_duration = int(durations.get(item_id, 0))
+        if selected_duration not in {-7, 0, 1, 3, 6, 12}:
             raise ValueError("Ungültige Laufzeit für ein Shop-Produkt.")
-        price = duration_price(items[item_id], months)
+        price = duration_price(items[item_id], selected_duration)
         if price is None:
             raise ValueError(f"Für {items[item_id].get('name', item_id)} ist diese Laufzeit noch nicht konfiguriert.")
         licenses.append({
             "product_id": str(item_id),
             "features": sorted(_item_access_keys(items[item_id])),
             "games": list(items[item_id].get("games", [])),
-            "duration_months": months,
+            "duration_months": 0 if selected_duration == -7 else selected_duration,
+            "duration_days": 7 if selected_duration == -7 else 0,
         })
     total = sum(duration_price(items[i], int(durations.get(i, 0))) for i in ids)
     ok, c, _ = validate_coupon(coupon) if coupon else (False, None, "")   # serverseitig neu geprüft
@@ -818,12 +867,9 @@ def _card(iid, it, items, have, cart, have_features=None):
     have_features = set(have_features or ())
     pack = it.get("kind") == "pack"
     owned = bool(features) and features <= have_features
-    if it.get("product_type") == "platform_license":
-        lifetime_price = duration_price(it, 0)
-        configured = [(0, "Lifetime", lifetime_price)] if lifetime_price is not None else []
-    else:
-        configured = [(months, label, duration_price(it, months)) for months, label in DURATION_OPTIONS]
-        configured = [(m, label, price) for m, label, price in configured if price is not None]
+    duration_options = LICENSE_DURATION_OPTIONS if it.get("product_type") == "platform_license" else DURATION_OPTIONS
+    configured = [(months, label, duration_price(it, months)) for months, label in duration_options]
+    configured = [(m, label, price) for m, label, price in configured if price is not None]
     choices = [months for months, _, _ in configured]
     labels = {months: label for months, label, _ in configured}
 
@@ -865,7 +911,7 @@ def _card(iid, it, items, have, cart, have_features=None):
             chips = '<div class="chips">' + "".join(
                 f"<span>{html.escape(str(name))}</span>" for name in chip_names
             ) + "</div>"
-        category = ("SILBER · LIFETIME" if iid == "license_silver" else "GOLD · LIFETIME") if it.get("product_type") == "platform_license" else ("PREMIUM" if it.get("product_type") in {"premium", "ultimate"} else ("COMMUNITY-PAKET" if it.get("product_type") == "community_bundle" else ("PACK" if pack else "EINZEL-GAME")))
+        category = ("SILBER · LIZENZ" if iid == "license_silver" else "GOLD · LIZENZ") if it.get("product_type") == "platform_license" else ("PREMIUM" if it.get("product_type") in {"premium", "ultimate"} else ("COMMUNITY-PAKET" if it.get("product_type") == "community_bundle" else ("PACK" if pack else "EINZEL-GAME")))
         category_class = "sd-shop-kind pack" if pack else "sd-shop-kind"
         icon = "💎" if it.get("product_type") == "platform_license" else ("🎁" if pack else next((char for char in str(it.get("name", ""))[:4] if ord(char) > 255), "🎮"))
         title = html.escape(str(it.get("name") or iid))
@@ -877,7 +923,7 @@ def _card(iid, it, items, have, cart, have_features=None):
             selected_label = html.escape(labels.get(selected_months, ""))
             price_html = (
                 f'<div class="price">{selected_price:.2f} '
-                f'<span class="unit">EUR · für {selected_label}</span></div>'
+                f'<span class="unit">EUR · einmalig für {selected_label}</span></div>'
             )
         else:
             price_html = '<div class="price">Preis folgt</div>'
@@ -1019,11 +1065,26 @@ def create_tebex_checkout(order_code):
     if not isinstance(ids, list) or not ids:
         raise ValueError("Diese Bestellung enthält keine gültigen Shop-Produkte.")
     package_ids = []
+    grants_by_id = {
+        str(grant.get("product_id")): grant
+        for grant in order.get("licenses", []) if isinstance(grant, dict)
+    }
     for item_id in ids:
-        package_id = config["packages"].get(str(item_id))
+        grant = grants_by_id.get(str(item_id), {})
+        if str(item_id) in {"license_silver", "license_gold"}:
+            days = int(grant.get("duration_days") or 0)
+            months = int(grant.get("duration_months") or 0)
+            term_key = "7d" if days == 7 else ("lifetime" if months == 0 else f"{months}m")
+            package_key = f"{item_id}_{term_key}"
+            package_id = config["packages"].get(package_key)
+            if term_key == "lifetime" and not package_id:
+                package_id = config["packages"].get(str(item_id))
+        else:
+            package_key = str(item_id)
+            package_id = config["packages"].get(package_key)
         if not package_id:
             raise ValueError(
-                f"Für „{item_id}“ fehlt die Tebex-Paket-ID. Lege das Paket in Tebex an und trage seine ID in den Streamlit-Secrets ein."
+                f"Für „{package_key}“ fehlt die Tebex-Paket-ID. Lege für jede Lizenzlaufzeit ein eigenes Tebex-Paket an und trage die ID unter tebex.packages ein."
             )
         package_ids.append(package_id)
 
@@ -1492,7 +1553,7 @@ def _cart_box(tid, name, items, have, have_features=None):
             )
             st.markdown('<div class="sd-shop-legal">🔒 Kaufrechte werden deinem Twitch-Konto zugeordnet.</div>', unsafe_allow_html=True)
             return
-        duration_labels = {months: label for months, label in DURATION_OPTIONS}
+        duration_labels = {months: label for months, label in DURATION_OPTIONS + LICENSE_DURATION_OPTIONS}
         for item_id in ids:
             months = int(durations.get(item_id, 0))
             price = duration_price(items[item_id], months)
@@ -1579,8 +1640,8 @@ def render_shop(games):
         '<div class="sd-shop-hero">'
         '<div class="sd-shop-eyebrow"><span class="sd-shop-dot"></span> STREAMDEX OS · LIZENZ-SHOP</div>'
         '<h1>Mach deinen Stream <span>interaktiver.</span></h1>'
-        '<p>Wähle deine StreamDex-Lizenz: FREE, SILBER oder GOLD. Keine Einzelmodule und keine zusätzlichen Pakete – nur drei klare Lizenzstufen.</p>'
-        '<div class="sd-shop-hero-foot"><span>🆓 FREE</span><span>🥈 SILBER</span><span>🥇 GOLD</span><span>🔐 Sichere Zahlung & automatische Freischaltung</span></div>'
+        '<p>Wähle FREE, SILBER oder GOLD. SILBER und GOLD sind einmalige Lizenzen mit fester Laufzeit – keine Abos und keine automatische Verlängerung.</p>'
+        '<div class="sd-shop-hero-foot"><span>🆓 FREE</span><span>🥈 SILBER</span><span>🥇 GOLD</span><span>🗓️ 7 Tage bis Lifetime</span><span>✓ Keine automatische Verlängerung</span></div>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -1796,13 +1857,13 @@ def admin_shop_panel(games):
     license_items = [(k, v) for k, v in items.items() if v.get("product_type") == "platform_license"]
     pack_items = [(k, v) for k, v in items.items() if v.get("kind") == "pack" and v.get("product_type") != "platform_license"]
     active_count = sum(1 for _, item in items.items() if item.get("active", True))
-    configured_count = sum(1 for _, item in items.items() if isinstance(item.get("duration_prices"), dict) and (len(item.get("duration_prices", {})) == 5 or (item.get("product_type") == "platform_license" and duration_price(item, 0) is not None)))
+    configured_count = sum(1 for _, item in items.items() if all(duration_price(item, months) is not None for months, _ in (LICENSE_DURATION_OPTIONS if item.get("product_type") == "platform_license" else DURATION_OPTIONS)))
     m1, m2, m3 = st.columns(3)
     m1.metric("Artikel gesamt", len(items))
     m2.metric("Im Shop aktiv", active_count)
     m3.metric("Vollständig bepreist", f"{configured_count}/{len(items)}")
     st.caption("Ein StreamDex-Download für alle. Du verwaltest hier Produktrechte, Laufzeitpreise und die Sichtbarkeit im Shop.")
-    st.caption("FREE · 0,00 €: Basiszugang ohne Kauf. SILBER · 29,99 € Lifetime und GOLD · 59,99 € Lifetime: einmal zahlen, dauerhaft freigeschaltet. Für den Tebex-Checkout braucht jedes Paket zusätzlich eine Tebex-Paket-ID unter tebex.packages in den Streamlit-Secrets.")
+    st.caption("FREE · 0,00 €: Basiszugang ohne Kauf. SILBER und GOLD gibt es als einmalige Lizenz für 7 Tage, 1 Monat, 3 Monate, 6 Monate, 1 Jahr oder Lifetime. Keine Abos, keine automatische Verlängerung. Für Tebex benötigt jede Laufzeit eine eigene Paket-ID (z. B. license_silver_7d oder license_gold_12m) unter tebex.packages.")
     st.markdown("""
     <style>
     .st-key-shop_admin_card_slot [data-testid="stVerticalBlockBorderWrapper"],
@@ -1873,8 +1934,10 @@ def admin_shop_panel(games):
                             is_license = item.get("product_type") == "platform_license"
                             kind_label = "💎 PLATTFORM-LIZENZ" if is_license else ("🎁 PACK" if kind == "pack" else "🎮 EINZEL-GAME")
                             configured_terms = len(item.get("duration_prices", {})) if isinstance(item.get("duration_prices"), dict) else 0
-                            ready = duration_price(item, 0) is not None if is_license else configured_terms == 5
-                            state_label = ("1/1 Einmalzahlung konfiguriert" if ready else "0/1 Einmalzahlung konfiguriert") if is_license else f"{configured_terms}/5 Laufzeiten konfiguriert"
+                            item_duration_options = LICENSE_DURATION_OPTIONS if is_license else DURATION_OPTIONS
+                            ready_terms = sum(1 for months, _ in item_duration_options if duration_price(item, months) is not None)
+                            ready = ready_terms == len(item_duration_options)
+                            state_label = f"{ready_terms}/{len(item_duration_options)} Lizenzlaufzeiten konfiguriert" if is_license else f"{ready_terms}/{len(item_duration_options)} Laufzeiten konfiguriert"
                             state_class = "shop-admin-ready" if ready else "shop-admin-missing"
                             st.markdown(
                                 f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap'>"
@@ -1890,45 +1953,43 @@ def admin_shop_panel(games):
                                 current_prices = item.get("duration_prices") if isinstance(item.get("duration_prices"), dict) else {}
                                 price_values = {}
                                 if is_license:
-                                    st.caption("Einmalzahlung: Der Zugang bleibt dauerhaft (Lifetime) freigeschaltet.")
-                                    raw_value = current_prices.get("lifetime")
-                                    try:
-                                        default_value = float(raw_value) if raw_value not in (None, "") else float(item.get("price", 0.50))
-                                    except (TypeError, ValueError):
-                                        default_value = 0.50
-                                    price_values["lifetime"] = st.number_input("Lifetime / Einmalzahlung (€)", min_value=0.50, max_value=500.00, step=0.50, value=default_value, format="%.2f", key=f"shop_admin_price_{item_id}_lifetime")
+                                    st.caption("Einmalige Lizenzpreise: 7 Tage, 1 Monat, 3 Monate, 6 Monate, 1 Jahr oder Lifetime. Keine automatische Verlängerung.")
                                 else:
                                     st.caption("Lege für dieses Produkt eigene Preise für jede Laufzeit fest.")
-                                    price_cols = st.columns(5)
-                                    for column, (months, duration_label) in zip(price_cols, DURATION_OPTIONS):
-                                        duration_key = "lifetime" if months == 0 else str(months)
-                                        raw_value = current_prices.get(duration_key)
-                                        try:
-                                            default_value = float(raw_value) if raw_value not in (None, "") else None
-                                        except (TypeError, ValueError):
-                                            default_value = None
-                                        price_values[duration_key] = column.number_input(
-                                            duration_label + " (€)", min_value=0.50, max_value=500.00,
-                                            step=0.50, value=default_value, format="%.2f",
-                                            placeholder="Preis eintragen", key=f"shop_admin_price_{item_id}_{duration_key}",
-                                        )
+                                price_cols = st.columns(3)
+                                item_duration_options = LICENSE_DURATION_OPTIONS if is_license else DURATION_OPTIONS
+                                for index, (months, duration_label) in enumerate(item_duration_options):
+                                    duration_key = "7d" if months == -7 else ("lifetime" if months == 0 else str(months))
+                                    raw_value = current_prices.get(duration_key)
+                                    try:
+                                        default_value = float(raw_value) if raw_value not in (None, "") else None
+                                    except (TypeError, ValueError):
+                                        default_value = None
+                                    if default_value is None and is_license:
+                                        default_value = float(PRODUCT_CATALOG[item_id]["duration_prices"][duration_key])
+                                    column = price_cols[index % len(price_cols)]
+                                    price_values[duration_key] = column.number_input(
+                                        duration_label + " (€)", min_value=0.50, max_value=500.00,
+                                        step=0.50, value=default_value, format="%.2f",
+                                        placeholder="Preis eintragen", key=f"shop_admin_price_{item_id}_{duration_key}",
+                                    )
                                 active = st.toggle(
                                     "Im Shop sichtbar",
                                     value=bool(item.get("active", False)),
                                     key=f"shop_admin_active_{item_id}",
                                 )
                                 saved = st.form_submit_button(
-                                    "Einmalzahlung speichern" if is_license else "Laufzeitpreise speichern",
+                                    "Lizenzpreise speichern" if is_license else "Laufzeitpreise speichern",
                                     type="primary",
                                     use_container_width=True,
                                 )
                             if saved:
-                                if any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
-                                    st.error("Bitte trage " + ("einen Lifetime-Preis" if is_license else "alle fünf Laufzeitpreise") + " zwischen 0,50 € und 500,00 € ein.")
+                                if len(price_values) != len(item_duration_options) or any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
+                                    st.error("Bitte trage alle sechs Laufzeitpreise zwischen 0,50 € und 500,00 € ein.")
                                 else:
                                     saved_prices = {key: round(float(value), 2) for key, value in price_values.items()}
                                     patch = {
-                                        "price": float(price_values["lifetime"] if is_license else price_values["1"]),
+                                        "price": float(price_values["lifetime"]),
                                         "duration_prices": saved_prices,
                                         "pricing_required": False,
                                         "active": bool(active),
