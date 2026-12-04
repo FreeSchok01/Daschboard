@@ -59,6 +59,22 @@ FEATURE_LABELS = {
     "tool.stopwatch": "Stempeluhr", "tool.raid_greeter": "Raid-Greeter",
     "panel.viewer_basic": "Basis-Zuschauer-Panel", "store.standard": "Standard-Store",
     "dbd.wishlist": "Dead-by-Daylight-Wunschliste",
+    "overlay.social_rotator": "Social Media Rotator",
+    "overlay.digital_printer": "Digital Printer",
+    "overlay.ultimate_level_card": "Ultimate Level Card",
+    "twitch.temporary_vips": "Temporäre VIPs",
+    "twitch.credits_design": "Credits-Design",
+    "twitch.custom_counters": "Eigene Counter",
+    "twitch.watchtime": "Watchtime",
+    "twitch.subathon": "Subathon",
+    "twitch.stream24": "24-Stunden-Stream",
+    "chat.wishlist": "Wunschlisten",
+    "chat.tournament": "Turnier",
+    "chat.viewer_games": "Spielen mit Zuschauern",
+    "chat.snowball_royale": "Snowball Royale",
+    "chat.bingo": "Bingo",
+    "chat.duck_race": "Duck Race",
+    "chat.kill_challenge": "Kill Challenge",
 }
 GAME_FEATURES = {
     "arena": ["game.arena"], "mining": ["game.mining"], "hilo": ["game.hilo"],
@@ -89,8 +105,8 @@ PRODUCT_CATALOG = {
     "bundle_heist": {"name": "🏦 Heist & Gefängnis", "desc": "Crime- und Community-Spiele inklusive Bank Heist, Zug-Überfall, Schatzkarte, Gefängnis, Ausbruch, Banden, Safe-Knacker und Taschenraub.", "kind": "pack", "product_type": "community_bundle", "games": ["steal"], "features": HEIST_FEATURES, "sort": 210},
     "bundle_progression": {"name": "🏆 Community Progression", "desc": "Quests, Erfolge, Haustiere, Sammelalbum und dauerhafter Zuschauerfortschritt.", "kind": "pack", "product_type": "community_bundle", "games": [], "features": PROGRESSION_FEATURES, "sort": 220},
     "premium_viewer_panel": {"name": "🌐 Zuschauer-Panel Plus", "desc": "Premium-Erweiterungen für das kostenlose Zuschauer-Panel: Duelle, Lotterie, Rubbellose und Sparkonto.", "kind": "pack", "product_type": "premium", "games": [], "features": PANEL_PLUS_FEATURES, "sort": 230},
-    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel und Zahlenraten.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess"], "sort": 240, "price": 29.99, "duration_prices": {"lifetime": 29.99}},
-    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Basis-Zuschauer-Panel, Standard-Store und Dead-by-Daylight-Wunschliste.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
+    "license_silver": {"name": "🥈 StreamDex SILBER", "desc": "Lifetime-Lizenz mit Community-Währung, Standard-Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, Basis-Mod-Panel, Zahlenraten, Social Media Rotator, Digital Printer, Credits-Design, eigenen Countern, Watchtime und Raffle.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle"], "sort": 240, "price": 29.99, "duration_prices": {"lifetime": 29.99}},
+    "license_gold": {"name": "🥇 StreamDex GOLD", "desc": "Alles aus SILBER plus Stempeluhr, Raid-Greeter, Zuschauer-Panel, Store, DBD-Wunschliste, Ultimate Level Card, temporäre VIPs, Subathon, 24-Stunden-Stream sowie Heist & Gefängnis, Wunschlisten, Turnier, Spielen mit Zuschauern, Snowball Royale, Bingo, Duck Race und Kill Challenge.", "kind": "pack", "product_type": "platform_license", "games": [], "features": ["currency.wallet", "currency.passive", "currency.follow", "currency.sub", "currency.bits", "currency.gift", "overlay.standard", "overlay.browser_sources", "alerts.live", "channel_points.media", "panel.mod_basic", "game.number_guess", "overlay.social_rotator", "overlay.digital_printer", "twitch.credits_design", "twitch.custom_counters", "twitch.watchtime", "legacy.raffle", "tool.stopwatch", "tool.raid_greeter", "panel.viewer_basic", "store.standard", "dbd.wishlist", "overlay.ultimate_level_card", "twitch.temporary_vips", "twitch.subathon", "twitch.stream24", "heist.bank", "heist.train", "heist.treasure", "heist.casino", "heist.jail", "heist.breakout", "heist.gangs", "heist.safecracker", "heist.pickpocket", "chat.wishlist", "chat.tournament", "chat.viewer_games", "chat.snowball_royale", "chat.bingo", "chat.duck_race", "chat.kill_challenge"], "sort": 250, "price": 59.99, "duration_prices": {"lifetime": 59.99}},
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
 
