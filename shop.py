@@ -447,14 +447,14 @@ def _sync_tour_skip_license_access(tid):
                 if expiry:
                     expiries.append(expiry)
         expires_at_ms = min(expiries) if expiries else None
-        payload = {
-            "source": "license",
-            "tier": tier,
-            "expires_at_ms": expires_at_ms,
-            "updated_at_ms": int(time.time() * 1000),
-        }
-        if not current or not isinstance(current, dict) or current.get("source") != "license" or current != payload:
-            ref.set(payload)
+        if (not isinstance(current, dict) or current.get("source") != "license"
+                or current.get("tier") != tier or current.get("expires_at_ms") != expires_at_ms):
+            ref.set({
+                "source": "license",
+                "tier": tier,
+                "expires_at_ms": expires_at_ms,
+                "updated_at_ms": int(time.time() * 1000),
+            })
         return True
 
     if isinstance(current, dict) and current.get("source") == "license":
@@ -1970,7 +1970,7 @@ def render_tour_skip():
 
 def admin_free_week_panel():
     """Global timed access override shown inside Admin → Game-Freigaben."""
-    st.subheader("🎉 Free Week – zeitlich begrenzte globale Freigabe")
+    st.subheader("🎉 Free Weekend / Free Week – zeitlich begrenzte globale Freigabe")
     free_cfg = db.reference("shop/free_week").get() or {}
     with st.form("shop_free_week"):
         fw_enabled = st.toggle("Free Week aktivieren", value=bool(free_cfg.get("enabled", False)))
@@ -2001,7 +2001,7 @@ def admin_free_week_panel():
         fw_start_time = st.time_input("Startzeit", value=current_start.time().replace(second=0, microsecond=0), key="shop_fw_start_time")
         fw_end_date = st.date_input("Enddatum", value=current_end.date(), key="shop_fw_end_date")
         fw_end_time = st.time_input("Endzeit", value=current_end.time().replace(second=0, microsecond=0), key="shop_fw_end_time")
-        fw_saved = st.form_submit_button("Free Week speichern")
+        fw_saved = st.form_submit_button("Free Weekend speichern")
     if fw_saved:
         start_dt = datetime.combine(fw_start_date, fw_start_time, tzinfo=ZoneInfo("Europe/Berlin"))
         end_dt = datetime.combine(fw_end_date, fw_end_time, tzinfo=ZoneInfo("Europe/Berlin"))

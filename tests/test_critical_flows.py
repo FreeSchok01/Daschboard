@@ -1134,6 +1134,6 @@ def test_dashboard_free_week_status_includes_exact_berlin_period():
 
     assert status["state"] == "active"
     assert status["tier"] == "SILBER"
-    assert "Uhr" in status["start"]
-    assert "Uhr" in status["end"]
-    assert status["start"] in status["end"] or status["start"] != status["end"]
+    assert status["start"].endswith("Uhr")
+    assert status["end"].endswith("Uhr")
+    assert status["start"] != status["end"]
