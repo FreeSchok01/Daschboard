@@ -33,7 +33,7 @@ from creator_profile import render_public_profile
 from events import render_public_events, render_public_event
 from lurk import lurk_panel
 from mod_control_admin import render_mod_control_admin
-from shop import (FEATURE_LABELS, GOLD_FEATURES, SILVER_FEATURES, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, license_tier, migrate_all_legacy_paid_orders, render_shop, render_tour_skip)
+from shop import (FEATURE_LABELS, GOLD_FEATURES, SILVER_FEATURES, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, license_tier, migrate_all_legacy_paid_orders, sync_paid_order_entitlements, render_shop, render_tour_skip)
 from stats_panel import stats_panel
 from streamer_dashboard import handle_twitch_oauth_callback, has_active_streamer_login, render_streamer_dashboard
 from privacy_security import admin_session_is_valid, safe_exception_label
@@ -616,6 +616,56 @@ def games_panel(allow_free_week=False):
         return
     q = st.text_input("Streamer suchen", key="games_search", placeholder="Twitch-Name ...")
     shown = [row for row in rows if not q.strip() or q.strip().lower() in row["name"].lower()]
+
+    # Admin-Reparatur: bereits bezahlte Bestellungen erneut auf das eindeutig
+    # zugeordnete Twitch-Konto übertragen und in beide von der Desktop-App
+    # gelesenen Firebase-Pfade spiegeln. Die Aktion bleibt bewusst manuell.
+    if allow_free_week and shown:
+        repair_labels = ["Konto auswählen …", "Alle angezeigten Konten"] + [
+            f"{row['name']} · {row['tid']}" for row in shown
+        ]
+        repair_choice = st.selectbox(
+            "Bezahlte Lizenz einem StreamDex-Konto zuordnen",
+            repair_labels,
+            key="games_license_repair_target",
+        )
+        if st.button(
+            "🔄 Gekaufte Lizenz übertragen & App-Freigaben synchronisieren",
+            type="primary",
+            use_container_width=True,
+            disabled=repair_choice == "Konto auswählen …",
+            key="games_license_repair_run",
+        ):
+            targets = shown if repair_choice == "Alle angezeigten Konten" else [
+                row for row in shown if repair_choice == f"{row['name']} · {row['tid']}"
+            ]
+            total_matched = total_synced = 0
+            repair_errors = []
+            for target in targets:
+                try:
+                    result = sync_paid_order_entitlements(str(target["tid"]))
+                    total_matched += int(result.get("matched_orders") or 0)
+                    total_synced += int(result.get("synced_orders") or 0)
+                    repair_errors.extend(
+                        f"{target['name']} ({target['tid']}): {message}"
+                        for message in result.get("errors", [])
+                    )
+                except Exception as exc:
+                    repair_errors.append(f"{target['name']} ({target['tid']}): {type(exc).__name__}")
+            if total_matched:
+                st.success(
+                    f"Lizenzübertragung abgeschlossen: {total_synced} von "
+                    f"{total_matched} bezahlten Bestellungen synchronisiert. "
+                    "Die Desktop-App kann die aktualisierten Rechte beim nächsten Firebase-Abgleich laden."
+                )
+            else:
+                st.warning(
+                    "Für die ausgewählten Konten wurde keine bezahlte Bestellung mit passender Twitch-ID gefunden. "
+                    "Bitte prüfe im Shop die Zuordnung der Bestellung zur Twitch-ID."
+                )
+            if repair_errors:
+                st.error("Einige Rechte konnten nicht übertragen werden: " + " · ".join(repair_errors[:8]))
+
     result_rows = []
     now_ms = int(time.time() * 1000)
     for row in shown:
