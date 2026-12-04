@@ -784,10 +784,18 @@ def main():
             returned = db.reference(f"shop/orders/{order_code}").get()
             if isinstance(returned, dict) and str(returned.get("tid") or ""):
                 st.session_state["cart_tid"] = str(returned.get("tid"))
-                if ok and returned.get("status") == "paid":
-                    st.session_state["download_order_code"] = order_code
+                if returned.get("status") == "paid":
+                    if ok:
+                        st.session_state.pop("order", None)
+                        st.session_state["download_order_code"] = order_code
+                    else:
+                        # Zahlung verbucht, Lizenzschreiben fehlgeschlagen: Checkout sichtbar
+                        # lassen, damit der Käufer den idempotenten Reparaturlauf starten kann.
+                        st.session_state["order"] = (order_code, str(returned.get("price") or "0.00"))
                 elif returned.get("status") == "pending":
                     st.session_state["order"] = (order_code, str(returned.get("price") or "0.00"))
+                else:
+                    st.session_state.pop("order", None)
         st.query_params.clear()
         st.query_params["shop"] = "1"
         if username:
@@ -829,10 +837,18 @@ def main():
             returned = db.reference(f"shop/orders/{order_code}").get()
             if isinstance(returned, dict) and str(returned.get("tid") or ""):
                 st.session_state["cart_tid"] = str(returned.get("tid"))
-                if ok and returned.get("status") == "paid":
-                    st.session_state["download_order_code"] = order_code
+                if returned.get("status") == "paid":
+                    if ok:
+                        st.session_state.pop("order", None)
+                        st.session_state["download_order_code"] = order_code
+                    else:
+                        # Zahlung verbucht, Lizenzschreiben fehlgeschlagen: Checkout sichtbar
+                        # lassen, damit der Käufer den idempotenten Reparaturlauf starten kann.
+                        st.session_state["order"] = (order_code, str(returned.get("price") or "0.00"))
                 elif returned.get("status") == "pending":
                     st.session_state["order"] = (order_code, str(returned.get("price") or "0.00"))
+                else:
+                    st.session_state.pop("order", None)
         st.query_params.clear()
         st.query_params["shop"] = "1"
         if username:
