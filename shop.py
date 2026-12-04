@@ -336,7 +336,7 @@ def _normalize_order_grant_duration(grant, force_lifetime=False):
             raise ValueError(f"Ungültiger Laufzeitwert ({unit}).")
         if number == -7:
             return 0, 7
-        if unit == "days":
+        if unit in {"days", "Tage"}:
             return 0, number
         return number, 0
 
