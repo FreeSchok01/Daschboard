@@ -149,6 +149,60 @@ def _item_access_keys(item):
     return {feature for game in item.get("games", []) for feature in GAME_FEATURES.get(str(game), [])}
 
 
+def _legacy_order_license_tier(order):
+    """Recognize old platform-license orders whose only product field is item_name.
+
+    The legacy dashboard order list used rows like "🥈 StreamDex SILBER" and
+    "🥇 StreamDex GOLD". The buyer field "name" is intentionally not inspected:
+    it contains the Twitch username, not the purchased product.
+    """
+    if not isinstance(order, dict):
+        return None
+
+    values = []
+    for key in ("item_name", "product_name", "product_id", "product", "item", "sku"):
+        value = order.get(key)
+        if isinstance(value, (str, int)):
+            values.append(str(value))
+
+    raw_items = order.get("items")
+    if isinstance(raw_items, list):
+        for value in raw_items:
+            if isinstance(value, dict):
+                for key in ("product_id", "id", "name", "item_name", "sku"):
+                    item_value = value.get(key)
+                    if isinstance(item_value, (str, int)):
+                        values.append(str(item_value))
+            elif isinstance(value, (str, int)):
+                values.append(str(value))
+
+    normalized = [
+        re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
+        for value in values
+    ]
+    text = " | ".join(normalized)
+
+    gold = (
+        "license gold" in text
+        or "streamdex gold" in text
+        or "gold license" in text
+        or any(value == "gold" for value in normalized)
+    )
+    if gold:
+        return "GOLD"
+
+    silver = (
+        "license silver" in text
+        or "license silber" in text
+        or "streamdex silver" in text
+        or "streamdex silber" in text
+        or "silver license" in text
+        or "silber lizenz" in text
+        or any(value in {"silver", "silber"} for value in normalized)
+    )
+    return "SILBER" if silver else None
+
+
 def _order_access_features(order):
     raw = order.get("features")
     resolved = {str(key) for key in raw if str(key) in FEATURE_LABELS} if isinstance(raw, list) else set()
@@ -156,7 +210,17 @@ def _order_access_features(order):
         resolved = {feature for game in order.get("games", []) for feature in GAME_FEATURES.get(str(game), [])}
     if not resolved:
         for product_id in order.get("items", []) if isinstance(order.get("items"), list) else []:
+            if isinstance(product_id, dict):
+                product_id = product_id.get("product_id") or product_id.get("id") or product_id.get("sku")
             resolved.update(PRODUCT_CATALOG.get(str(product_id), {}).get("features", []))
+
+    # Old paid platform orders often contain only item_name, price, status and ts.
+    # Restore the complete package rather than treating those orders as empty.
+    legacy_tier = _legacy_order_license_tier(order)
+    if legacy_tier == "SILBER":
+        resolved.update(SILVER_FEATURES)
+    elif legacy_tier == "GOLD":
+        resolved.update(GOLD_FEATURES)
     return resolved
 
 
@@ -308,7 +372,9 @@ def migrate_legacy_paid_orders(tid):
     tid = str(tid or "").strip()
     if not tid:
         return 0
-    marker = db.reference(f"shop/migrations/v6/legacy_orders/{tid}")
+    # v6.1 deliberately uses a fresh marker: v6 may already have marked this
+    # account complete before legacy item_name-only license orders were understood.
+    marker = db.reference(f"shop/migrations/v6_1/legacy_orders/{tid}")
     if marker.get():
         return 0
 
@@ -358,7 +424,9 @@ def migrate_legacy_paid_orders(tid):
 
 def migrate_all_legacy_paid_orders():
     """One-time v6 migration for every account with an existing paid order."""
-    marker = db.reference("shop/migrations/v6/global_complete")
+    # Re-run the compatibility scan once after the legacy item_name resolver was
+    # introduced. The old v6 marker must not suppress this repair pass.
+    marker = db.reference("shop/migrations/v6_1/global_complete")
     if marker.get():
         return 0
     orders = db.reference("shop/orders").get() or {}

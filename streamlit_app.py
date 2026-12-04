@@ -33,7 +33,7 @@ from creator_profile import render_public_profile
 from events import render_public_events, render_public_event
 from lurk import lurk_panel
 from mod_control_admin import render_mod_control_admin
-from shop import (FEATURE_LABELS, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, migrate_all_legacy_paid_orders, render_shop, render_tour_skip)
+from shop import (FEATURE_LABELS, GOLD_FEATURES, SILVER_FEATURES, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, license_tier, migrate_all_legacy_paid_orders, render_shop, render_tour_skip)
 from stats_panel import stats_panel
 from streamer_dashboard import handle_twitch_oauth_callback, has_active_streamer_login, render_streamer_dashboard
 from privacy_security import admin_session_is_valid, safe_exception_label
@@ -620,24 +620,81 @@ def games_panel(allow_free_week=False):
     now_ms = int(time.time() * 1000)
     for row in shown:
         tid = str(row["tid"])
-        rights = {feature for feature in active_features(tid) if not feature.startswith("legacy.")}
+        # Keep paid entitlements separate from the temporary Free-Weekend overlay.
+        paid_rights = set(active_features(tid, include_free_week=False))
+        all_rights = set(active_features(tid))
+        temporary_rights = all_rights - paid_rights
         records = db.reference(f"shop/entitlements/{tid}").get() or {}
+
+        paid_tier = license_tier(paid_rights)
+        package_features = (
+            GOLD_FEATURES if paid_tier == "GOLD"
+            else SILVER_FEATURES if paid_tier == "SILBER"
+            else set()
+        )
+        if package_features:
+            package_records = [
+                records.get(feature) for feature in package_features
+            ] if isinstance(records, dict) else []
+            if package_records and all(
+                isinstance(record, dict) and record.get("license_type") == "lifetime"
+                for record in package_records
+            ):
+                duration_label = "Lifetime"
+            else:
+                expiries = []
+                for record in package_records:
+                    if not isinstance(record, dict) or record.get("license_type") == "lifetime":
+                        continue
+                    try:
+                        expiry_ms = int(record.get("expires_at_ms") or 0)
+                    except (TypeError, ValueError):
+                        expiry_ms = 0
+                    if expiry_ms > now_ms:
+                        expiries.append(expiry_ms)
+                if expiries:
+                    expiry = datetime.fromtimestamp(min(expiries) / 1000, TZ)
+                    duration_label = "bis " + expiry.strftime("%d.%m.%Y")
+                else:
+                    duration_label = "Laufzeit nicht vollständig erfasst"
+            emoji = "🥇" if paid_tier == "GOLD" else "🥈"
+            package_label = f"{emoji} StreamDex {paid_tier} · {duration_label}"
+        elif paid_rights:
+            package_label = "Einzelrechte"
+        elif temporary_rights:
+            package_label = f"FREE · {len(temporary_rights)} Free-Weekend-Rechte"
+        else:
+            package_label = "FREE"
+
+        display_rights = {
+            feature for feature in (paid_rights | temporary_rights)
+            if not feature.startswith("legacy.")
+        }
         labels = []
-        for feature in sorted(rights):
+        for feature in sorted(display_rights):
             label = FEATURE_LABELS.get(feature, feature)
             record = records.get(feature) if isinstance(records, dict) else None
-            if isinstance(record, dict) and record.get("license_type") == "lifetime":
-                status = "Lifetime"
-            elif isinstance(record, dict) and int(record.get("expires_at_ms") or 0) > now_ms:
-                expiry = datetime.fromtimestamp(int(record["expires_at_ms"]) / 1000, TZ)
-                status = "bis " + expiry.strftime("%d.%m.%Y")
+            if feature in paid_rights:
+                if isinstance(record, dict) and record.get("license_type") == "lifetime":
+                    status = "Lifetime"
+                else:
+                    try:
+                        expiry_ms = int(record.get("expires_at_ms") or 0) if isinstance(record, dict) else 0
+                    except (TypeError, ValueError):
+                        expiry_ms = 0
+                    if expiry_ms > now_ms:
+                        expiry = datetime.fromtimestamp(expiry_ms / 1000, TZ)
+                        status = "bis " + expiry.strftime("%d.%m.%Y")
+                    else:
+                        status = "Kaufrecht prüfen"
             else:
-                status = "Free Week"
+                status = "Free Weekend"
             labels.append(f"{label} ({status})")
         result_rows.append({
             "Streamer": row["name"],
             "Twitch-ID": tid,
-            "Aktive Rechte": " · ".join(labels) if labels else "Keine aktiven Kaufrechte",
+            "Plattform-Lizenz": package_label,
+            "Aktive Rechte": " · ".join(labels) if labels else "Keine aktiven Einzelrechte",
         })
     st.dataframe(pd.DataFrame(result_rows), hide_index=True, use_container_width=True)
 
