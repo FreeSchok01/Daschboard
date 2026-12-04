@@ -2664,6 +2664,21 @@ def admin_shop_panel(games):
             "Letzter Kauf": latest_paid_label,
         })
 
+    status_priority = {
+        "BEZAHLT – KEINE AKTIVEN RECHTE": 0,
+        "GOLD": 1,
+        "SILBER": 2,
+        "Einzelrechte": 3,
+        "ABGELAUFEN": 4,
+        "FREE": 5,
+    }
+    overview_rows.sort(
+        key=lambda row: (
+            status_priority.get(row["Aktiver Status"], 9),
+            row["Streamer"].lower(),
+        )
+    )
+
     if not overview_rows:
         st.info("Noch keine Shop-Konten, Bestellungen oder Lizenzrechte vorhanden.")
     else:
