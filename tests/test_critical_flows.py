@@ -908,6 +908,62 @@ def test_retry_shop_order_repairs_paid_silver_order(memory_db):
     assert all(record["expires_at_ms"] > int(time.time() * 1000) for record in records.values())
 
 
+def test_streamelements_tip_retry_is_idempotent_for_same_order(memory_db, monkeypatch):
+    order_code = "SDX-ABC234"
+    memory_db.reference(f"shop/orders/{order_code}").set({
+        "tid": "silver-buyer", "name": "SilverBuyer", "status": "pending",
+        "item": "cart", "item_name": "StreamDex SILBER · 7 Tage",
+        "price": "2.99", "items": ["license_silver"],
+        "licenses": [{
+            "product_id": "license_silver",
+            "features": sorted(shop.SILVER_FEATURES),
+            "games": [],
+            "duration_months": 0,
+            "duration_days": 7,
+        }],
+    })
+    # Der vorige Prüfversuch hat die Tip-ID reserviert, brach aber vor dem
+    # Wechsel der Bestellung auf "paid" ab.
+    memory_db.reference("shop/used_tips/tip-123").set(order_code)
+    monkeypatch.setattr(shop, "_find_tip", lambda code, price: {"_id": "tip-123"})
+
+    ok, message = shop.fulfill(order_code)
+
+    assert ok is True
+    assert "freigeschaltet" in message.lower()
+    assert memory_db.reference(f"shop/orders/{order_code}/status").get() == "paid"
+    assert memory_db.reference(f"shop/orders/{order_code}/tip_id").get() == "tip-123"
+    granted = shop.active_features("silver-buyer", include_free_week=False)
+    assert shop.license_tier(granted) == "SILBER"
+    records = memory_db.reference("shop/entitlements/silver-buyer").get()
+    assert records
+    assert all(record["license_type"] == "term" for record in records.values())
+
+
+def test_streamelements_tip_cannot_be_reused_for_another_order(memory_db, monkeypatch):
+    order_code = "SDX-ABC234"
+    memory_db.reference(f"shop/orders/{order_code}").set({
+        "tid": "silver-buyer", "name": "SilverBuyer", "status": "pending",
+        "item": "cart", "price": "2.99",
+        "licenses": [{
+            "product_id": "license_silver",
+            "features": sorted(shop.SILVER_FEATURES),
+            "games": [],
+            "duration_months": 0,
+            "duration_days": 7,
+        }],
+    })
+    memory_db.reference("shop/used_tips/tip-123").set("SDX-OTHER1")
+    monkeypatch.setattr(shop, "_find_tip", lambda code, price: {"_id": "tip-123"})
+
+    ok, message = shop.fulfill(order_code)
+
+    assert ok is False
+    assert "anderen Bestellung" in message
+    assert memory_db.reference(f"shop/orders/{order_code}/status").get() == "pending"
+    assert memory_db.reference("shop/used_tips/tip-123").get() == "SDX-OTHER1"
+
+
 def test_v6_timed_licence_expires_and_lifetime_overrides_it(memory_db):
     now_ms = int(time.time() * 1000)
     order = {
