@@ -1029,6 +1029,53 @@ def test_v6_legacy_paid_orders_migrate_but_beta_and_global_flags_do_not(memory_d
 
 
 
+@pytest.mark.parametrize(
+    ("item_name", "expected_tier", "feature_set_name"),
+    [
+        ("🥈 StreamDex SILBER", "SILBER", "SILVER_FEATURES"),
+        ("🥇 StreamDex GOLD", "GOLD", "GOLD_FEATURES"),
+    ],
+)
+def test_v6_1_backfills_legacy_paid_package_orders_after_old_migration_markers(
+    memory_db, item_name, expected_tier, feature_set_name
+):
+    tid = "freeschok"
+    order_code = "SDX-KUUQKB"
+
+    # These are the old one-time markers. They must not block the new repair pass.
+    memory_db.reference(f"shop/migrations/v6/legacy_orders/{tid}").set({
+        "completed_at_ms": 1,
+        "imported_orders": 0,
+    })
+    memory_db.reference("shop/migrations/v6/global_complete").set({
+        "completed_at_ms": 1,
+        "accounts_checked": 1,
+    })
+    memory_db.reference(f"shop/orders/{order_code}").set({
+        "tid": tid,
+        "name": "freeschok",
+        "item_name": item_name,
+        "price": 0,
+        "status": "paid",
+        "ts": int(time.time() * 1000),
+    })
+
+    imported = shop.migrate_all_legacy_paid_orders()
+
+    expected_features = set(getattr(shop, feature_set_name))
+    granted = shop.active_features(tid, include_free_week=False)
+    records = memory_db.reference(f"shop/entitlements/{tid}").get()
+
+    assert imported == 1
+    assert shop.license_tier(granted) == expected_tier
+    assert expected_features <= granted
+    assert set(records) >= expected_features
+    assert all(records[feature]["license_type"] == "lifetime" for feature in expected_features)
+    snapshot = memory_db.reference(f"shop/licenses/{tid}/{order_code}").get()
+    assert snapshot["grants"][0]["duration_months"] == 0
+    assert snapshot["grants"][0]["duration_days"] == 0
+
+
 def test_v6_beta_status_never_creates_game_entitlements_or_flags(memory_db):
     shop.set_beta("beta-user", "BetaUser", ["slot", "arena"], "some", "Testet v6")
 
