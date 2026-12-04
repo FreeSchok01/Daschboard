@@ -687,6 +687,47 @@ def sync_paid_order_entitlements(tid):
     return {"matched_orders": matched, "synced_orders": synced, "errors": errors}
 
 
+def sync_all_platform_license_entitlements():
+    """Update every existing paid SILBER/GOLD account to the current package scope."""
+    orders = db.reference("shop/orders").get() or {}
+    target_tids = set()
+    if isinstance(orders, dict):
+        for order in orders.values():
+            if not isinstance(order, dict) or str(order.get("status") or "").strip().lower() != "paid":
+                continue
+            if order.get("item") == "tourskip":
+                continue
+            grants = order.get("licenses") if isinstance(order.get("licenses"), list) else []
+            product_ids = {
+                str(grant.get("product_id") or "")
+                for grant in grants if isinstance(grant, dict)
+            }
+            if (
+                product_ids.intersection({"license_silver", "license_gold"})
+                or _legacy_order_license_tier(order) in {"SILBER", "GOLD"}
+            ):
+                tid = str(order.get("tid") or "").strip()
+                if tid.isdigit():
+                    target_tids.add(tid)
+
+    total_matched = total_synced = 0
+    errors = []
+    for tid in sorted(target_tids):
+        try:
+            result = sync_paid_order_entitlements(tid)
+            total_matched += int(result.get("matched_orders") or 0)
+            total_synced += int(result.get("synced_orders") or 0)
+            errors.extend(f"{tid}: {error}" for error in result.get("errors", []))
+        except Exception as exc:
+            errors.append(f"{tid}: {type(exc).__name__}")
+    return {
+        "accounts": len(target_tids),
+        "matched_orders": total_matched,
+        "synced_orders": total_synced,
+        "errors": errors,
+    }
+
+
 # Zentrale Paket-Rechte: GOLD enthält alle SILBER-Rechte plus die exklusiven GOLD-Funktionen.
 SILVER_FEATURES = frozenset(PRODUCT_CATALOG["license_silver"]["features"])
 GOLD_FEATURES = frozenset(PRODUCT_CATALOG["license_gold"]["features"])
@@ -2324,7 +2365,8 @@ def admin_free_week_panel():
 
 
 def admin_shop_panel(games):
-    items = load_items(active_only=False)
+    # Aktualisiert beim Öffnen die Shop-Artikelrechte mit dem aktuellen Paketumfang.
+    items = ensure_catalog_items(games)
     cfg = shop_settings()
     st.subheader("⚙️ Shop-Einstellungen (global)")
     with st.form("shop_cfg"):
@@ -2733,6 +2775,31 @@ def admin_shop_panel(games):
                 else "ABGELAUFEN" if status == "Abgelaufen" else status
             )
             col.metric(status, status_counts.get(key, 0))
+
+        package_update_col, package_note_col = st.columns([1.2, 2])
+        with package_update_col:
+            if st.button(
+                "🔄 Bestehende SILBER/GOLD-Lizenzen aktualisieren",
+                type="primary",
+                use_container_width=True,
+                key="shop_update_all_package_entitlements",
+                help="Überträgt den neuen Paketumfang auf alle Konten mit bezahlter SILBER- oder GOLD-Bestellung.",
+            ):
+                result = sync_all_platform_license_entitlements()
+                if result.get("errors"):
+                    st.error("Paket-Update mit Fehlern: " + " · ".join(result["errors"][:8]))
+                else:
+                    st.success(
+                        f"{result.get('accounts', 0)} Konten · "
+                        f"{result.get('synced_orders', 0)} von {result.get('matched_orders', 0)} "
+                        "bezahlten Bestellungen aktualisiert."
+                    )
+                st.rerun()
+        with package_note_col:
+            st.caption(
+                "Einmalige Aktualisierung: Bestehende bezahlte SILBER- und GOLD-Käufe erhalten "
+                "alle bisherigen Einzelkauf-Funktionen gemäß dem neuen Paketumfang."
+            )
 
         rights_search = st.text_input(
             "Streamer oder Twitch-ID suchen",
