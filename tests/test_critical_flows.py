@@ -882,6 +882,32 @@ def test_v6_shop_catalog_has_the_approved_products_and_term_prices():
     assert shop.duration_price({"price": 4.99, "pricing_required": True}, 1) is None
 
 
+def test_retry_shop_order_repairs_paid_silver_order(memory_db):
+    order_code = "SDX-ABC234"
+    memory_db.reference(f"shop/orders/{order_code}").set({
+        "tid": "silver-buyer", "name": "SilverBuyer", "status": "paid",
+        "item": "cart", "item_name": "StreamDex SILBER",
+        "licenses": [{
+            "product_id": "license_silver",
+            "features": sorted(shop.SILVER_FEATURES),
+            "games": [],
+            "duration_months": 0,
+            "duration_days": 7,
+        }],
+    })
+
+    ok, message = shop.retry_shop_order(order_code, expected_tid="silver-buyer")
+
+    assert ok is True
+    assert "verbucht" in message.lower() or "freigeschaltet" in message.lower()
+    granted = shop.active_features("silver-buyer", include_free_week=False)
+    assert shop.license_tier(granted) == "SILBER"
+    records = memory_db.reference("shop/entitlements/silver-buyer").get()
+    assert records
+    assert all(record["license_type"] == "term" for record in records.values())
+    assert all(record["expires_at_ms"] > int(time.time() * 1000) for record in records.values())
+
+
 def test_v6_timed_licence_expires_and_lifetime_overrides_it(memory_db):
     now_ms = int(time.time() * 1000)
     order = {
