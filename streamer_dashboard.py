@@ -20,7 +20,7 @@ from beta_apply import _apply_form, render_logged_in_beta_status
 from downloads import (beta_link, lurk_repo, render_member_downloads, render_public_downloads,
                        settings as download_settings, update_notice)
 from shop import (
-    CSS, FEATURE_LABELS, GOLD_ONLY_FEATURES, SILVER_FEATURES,
+    CSS, FEATURE_LABELS, GOLD_ONLY_FEATURES, SILVER_FEATURES, active_features,
     feature_required_tier, license_tier, owned_features, owned_games,
 )
 from events import render_event_manager
@@ -64,32 +64,76 @@ def _render_feature_lock(feature, title, description, features, twitch_username)
     return True
 
 
-def _render_license_overview(features, twitch_username):
-    """Zeigt aktive Lizenzstufe und den Freigabestatus der Paket-Funktionen."""
+def _render_license_overview(features, twitch_username, paid_features=None):
+    """Zeigt die gekaufte Lizenz getrennt von zeitlich begrenzten Free-Weekend-Rechten."""
     granted = set(features or ())
-    tier = license_tier(granted)
-    silver_count = sum(feature in granted for feature in SILVER_FEATURES)
-    gold_count = sum(feature in granted for feature in GOLD_ONLY_FEATURES)
+    paid = set(paid_features if paid_features is not None else granted)
+    temporary = granted - paid
+    tier = license_tier(paid)
+    silver_count = sum(feature in paid for feature in SILVER_FEATURES)
+    gold_count = sum(feature in paid for feature in GOLD_ONLY_FEATURES)
     st.markdown("### 🔐 Deine StreamDex-Lizenz")
     c1, c2, c3 = st.columns(3)
     c1.metric("Aktuelle Lizenz", tier)
     c2.metric("SILBER-Funktionen", f"{silver_count}/{len(SILVER_FEATURES)}")
     c3.metric("GOLD-Extras", f"{gold_count}/{len(GOLD_ONLY_FEATURES)}")
     if tier == "GOLD":
-        st.success("Alle SILBER- und GOLD-Funktionen sind für deinen Kanal freigeschaltet.")
+        st.success("Alle SILBER- und GOLD-Funktionen sind über deine gekaufte Lizenz freigeschaltet.")
     elif tier == "SILBER":
-        st.info("Alle SILBER-Funktionen sind freigeschaltet. Die zusätzlichen GOLD-Funktionen sind noch gesperrt.")
+        st.info("Alle SILBER-Funktionen sind über deine gekaufte Lizenz freigeschaltet. Die zusätzlichen GOLD-Funktionen sind noch gesperrt.")
         st.link_button("🥇 Auf GOLD upgraden", "/?u=" + urllib.parse.quote(str(twitch_username or "")), type="primary")
     else:
         st.info("Du nutzt FREE. SILBER- und GOLD-Funktionen werden nach dem Kauf automatisch freigeschaltet.")
         st.link_button("🥈 SILBER oder 🥇 GOLD freischalten", "/?u=" + urllib.parse.quote(str(twitch_username or "")), type="primary")
+    if temporary:
+        st.caption(f"🎉 Free Weekend: Zusätzlich sind gerade {len(temporary)} Funktionen zeitlich begrenzt freigegeben. Diese Testfreigabe ändert deine gekaufte Lizenzstufe nicht.")
     with st.expander("Alle Paket-Funktionen und ihr Status"):
         st.markdown("**SILBER**")
         for feature in sorted(SILVER_FEATURES):
-            st.write(("✅ " if feature in granted else "🔒 ") + FEATURE_LABELS.get(feature, feature))
+            status = "✅ Lizenz" if feature in paid else ("🎉 Free Weekend" if feature in temporary else "🔒")
+            st.write(status + " · " + FEATURE_LABELS.get(feature, feature))
         st.markdown("**Zusätzliche GOLD-Funktionen**")
         for feature in sorted(GOLD_ONLY_FEATURES):
-            st.write(("✅ " if feature in granted else "🔒 ") + FEATURE_LABELS.get(feature, feature))
+            status = "✅ Lizenz" if feature in paid else ("🎉 Free Weekend" if feature in temporary else "🔒")
+            st.write(status + " · " + FEATURE_LABELS.get(feature, feature))
+
+def _free_week_status(now_ms=None, config=None):
+    """Returns the visible Free Weekend state and its exact Europe/Berlin time window."""
+    cfg = config if isinstance(config, dict) else (db.reference("shop/free_week").get() or {})
+    if not isinstance(cfg, dict) or cfg.get("enabled") is not True:
+        return None
+    try:
+        start_ms = int(cfg.get("starts_at_ms") or 0)
+        end_ms = int(cfg.get("ends_at_ms") or 0)
+    except (TypeError, ValueError):
+        return None
+    if start_ms <= 0 or end_ms <= start_ms:
+        return None
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    if now_ms >= end_ms:
+        return None
+    start_label = datetime.fromtimestamp(start_ms / 1000, TZ).strftime("%d.%m.%Y · %H:%M Uhr")
+    end_label = datetime.fromtimestamp(end_ms / 1000, TZ).strftime("%d.%m.%Y · %H:%M Uhr")
+    return {
+        "state": "active" if start_ms <= now_ms < end_ms else "scheduled",
+        "tier": str(cfg.get("license_tier") or "").upper(),
+        "start": start_label,
+        "end": end_label,
+    }
+
+
+def _render_free_week_status():
+    """Shows an active or upcoming Free Weekend banner in the signed-in StreamDex app."""
+    status = _free_week_status()
+    if not status:
+        return
+    tier_label = f" · {status['tier']}-Funktionen" if status["tier"] in {"SILBER", "GOLD"} else ""
+    period = f"{status['start']} bis {status['end']}"
+    if status["state"] == "active":
+        st.success(f"🎉 **FREE WEEKEND AKTIV{tier_label}**  \n**Zeitraum:** {period}")
+    else:
+        st.info(f"⏳ **FREE WEEKEND GEPLANT{tier_label}**  \n**Zeitraum:** {period}")
+
 
 STAT_KEYS = {
     "giveaways": "Giveaways gesamt",
@@ -1940,6 +1984,7 @@ def render_streamer_dashboard(games):
     is_online = presence.get("status") == "online" and last_seen and (time.time() * 1000 - last_seen) < 150000
 
     have_features = owned_features(authed_tid)
+    paid_features = active_features(authed_tid, include_free_week=False)
     have_games = owned_games(authed_tid, have_features)
     beta_info = db.reference(f"shop/beta/{authed_tid}").get() or {}
     stats_data = db.reference(f"stats/{authed_tid}").get() or {}
@@ -1977,6 +2022,7 @@ def render_streamer_dashboard(games):
             st.rerun()
 
     st.divider()
+    _render_free_week_status()
 
     # Einheitliche Schnellnavigation bleibt auch in den Einzelansichten aller Werkzeuge sichtbar.
     suite_routes = ("ideas", "bracket", "wheel", "wishlist", "quiz", "goals", "modlog", "modteam")
@@ -2194,7 +2240,7 @@ def render_streamer_dashboard(games):
 
     # --- Tab 0: Übersicht ---
     with t_over:
-        _render_license_overview(have_features, twitch_username)
+        _render_license_overview(have_features, twitch_username, paid_features=paid_features)
         st.divider()
         # Beta-Builds ("BETA VERSION V2") haben keine Release-Nummer: Vergleich mit der öffentlichen Release würde falsch warnen
         _upd = None if "beta" in str(app_version).lower() else _update_notice(app_version)
