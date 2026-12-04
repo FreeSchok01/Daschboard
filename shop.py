@@ -602,7 +602,9 @@ def cart_view(cart, items, have, durations=None, have_features=None):
         if not isinstance(item, dict):
             continue
         features = _item_access_keys(item)
-        if features and features <= have_features:
+        # Platform-Lizenzen bleiben kaufbar, auch wenn sie bereits aktiv sind:
+        # der Streamer kann damit eine Laufzeit verlängern oder erneut erwerben.
+        if features and features <= have_features and item.get("product_type") != "platform_license":
             continue
         ids.append(item_id)
     ids.sort(key=lambda item_id: -len(_item_access_keys(items[item_id])))
@@ -866,8 +868,12 @@ def _card(iid, it, items, have, cart, have_features=None):
     features = _item_access_keys(it)
     have_features = set(have_features or ())
     pack = it.get("kind") == "pack"
-    owned = bool(features) and features <= have_features
-    duration_options = LICENSE_DURATION_OPTIONS if it.get("product_type") == "platform_license" else DURATION_OPTIONS
+    is_platform_license = it.get("product_type") == "platform_license"
+    license_active = bool(features) and features <= have_features and is_platform_license
+    # Aktive SILBER-/GOLD-Lizenzen bleiben auswählbar, damit alle Laufzeiten
+    # sichtbar sind und eine Verlängerung direkt in den Warenkorb gelegt werden kann.
+    owned = bool(features) and features <= have_features and not is_platform_license
+    duration_options = LICENSE_DURATION_OPTIONS if is_platform_license else DURATION_OPTIONS
     configured = [(months, label, duration_price(it, months)) for months, label in duration_options]
     configured = [(m, label, price) for m, label, price in configured if price is not None]
     choices = [months for months, _, _ in configured]
@@ -916,7 +922,12 @@ def _card(iid, it, items, have, cart, have_features=None):
         icon = "💎" if it.get("product_type") == "platform_license" else ("🎁" if pack else next((char for char in str(it.get("name", ""))[:4] if ord(char) > 255), "🎮"))
         title = html.escape(str(it.get("name") or iid))
         description = html.escape(str(it.get("desc") or ""))
-        status = '<span class="sd-shop-state">✓ Vollständig freigeschaltet</span>' if owned else ""
+        if owned:
+            status = '<span class="sd-shop-state">✓ Vollständig freigeschaltet</span>'
+        elif license_active:
+            status = '<span class="sd-shop-state">✓ Aktiv · Laufzeit verlängerbar</span>'
+        else:
+            status = ""
         if owned:
             price_html = ""
         elif selected_price is not None:
