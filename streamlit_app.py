@@ -33,7 +33,7 @@ from creator_profile import render_public_profile
 from events import render_public_events, render_public_event
 from lurk import lurk_panel
 from mod_control_admin import render_mod_control_admin
-from shop import (FEATURE_LABELS, GOLD_FEATURES, SILVER_FEATURES, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, license_tier, migrate_all_legacy_paid_orders, sync_paid_order_entitlements, render_shop, render_tour_skip)
+from shop import (FEATURE_LABELS, GOLD_FEATURES, SILVER_FEATURES, active_features, admin_beta_panel, admin_coupon_panel, admin_free_week_panel, admin_shop_panel, handle_paypal_return, handle_tebex_return, license_tier, migrate_all_legacy_paid_orders, sync_paid_order_entitlements, feature_entitlement_records, render_shop, render_tour_skip)
 from stats_panel import stats_panel
 from streamer_dashboard import handle_twitch_oauth_callback, has_active_streamer_login, render_streamer_dashboard
 from privacy_security import admin_session_is_valid, safe_exception_label
@@ -674,7 +674,7 @@ def games_panel(allow_free_week=False):
         paid_rights = set(active_features(tid, include_free_week=False))
         all_rights = set(active_features(tid))
         temporary_rights = all_rights - paid_rights
-        records = db.reference(f"shop/entitlements/{tid}").get() or {}
+        records = feature_entitlement_records(tid)
 
         paid_tier = license_tier(paid_rights)
         package_features = (
