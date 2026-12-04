@@ -2482,8 +2482,300 @@ def admin_shop_panel(games):
             db.reference("shop/items").set(default_items(games))
             st.rerun()
 
-    st.subheader("🧾 Bestellungen")
+    # ------------------------------------------------------------------
+    # Live-Rechteübersicht: zeigt den aktuellen Firebase-Stand je Twitch-Konto.
+    # Bestellhistorie und tatsächliche Entitlements werden bewusst getrennt.
+    # ------------------------------------------------------------------
+    st.subheader("👥 Aktuelle Lizenzen & Rechte pro Streamer")
+    st.caption(
+        "Diese Übersicht liest die aktuell gespeicherten Firebase-Rechte aus. "
+        "Ein Bestellstatus allein gilt nicht als Freischaltung: angezeigt werden nur Rechte, "
+        "die aktuell aktiv und noch innerhalb ihrer Laufzeit sind."
+    )
+
     orders = db.reference("shop/orders").get() or {}
+    orders = orders if isinstance(orders, dict) else {}
+    entitlement_root = db.reference("shop/entitlements").get() or {}
+    entitlement_root = entitlement_root if isinstance(entitlement_root, dict) else {}
+    presence_sources = [
+        db.reference("presence").get() or {},
+        db.reference("lurk/presence").get() or {},
+    ]
+
+    shop_users = {}
+
+    def _shop_user(tid):
+        tid = str(tid or "").strip()
+        if not tid.isdigit():
+            return None
+        return shop_users.setdefault(tid, {"tid": tid, "name": tid, "orders": []})
+
+    # Auch Konten ohne aktuelle Verbindung berücksichtigen, sofern Bestellungen
+    # oder gespeicherte Entitlements vorhanden sind.
+    for source in presence_sources:
+        if not isinstance(source, dict):
+            continue
+        for key, payload in source.items():
+            if not isinstance(payload, dict):
+                continue
+            tid = str(payload.get("twitch_id") or key).strip()
+            user = _shop_user(tid)
+            if user:
+                name = str(payload.get("twitch_username") or "").strip()
+                if name:
+                    user["name"] = name
+
+    for tid in entitlement_root:
+        _shop_user(tid)
+
+    for order_id, order in orders.items():
+        if not isinstance(order, dict):
+            continue
+        user = _shop_user(order.get("tid"))
+        if not user:
+            continue
+        order_name = str(order.get("name") or "").strip()
+        if order_name and user["name"] == user["tid"]:
+            user["name"] = order_name
+        user["orders"].append((str(order_id), order))
+
+    now_ms = int(time.time() * 1000)
+    shop_tz = ZoneInfo("Europe/Berlin")
+    rights_by_user = {}
+    overview_rows = []
+
+    for tid, user in shop_users.items():
+        raw_records = entitlement_root.get(tid) or {}
+        records = {}
+        if isinstance(raw_records, dict):
+            for db_key, record in raw_records.items():
+                logical_feature = decode_feature_db_key(db_key)
+                if logical_feature in FEATURE_LABELS and isinstance(record, dict):
+                    records[logical_feature] = record
+
+        active_rights = {}
+        expired_rights = {}
+        for feature, record in records.items():
+            if record.get("active") is False:
+                continue
+            if record.get("license_type") == "lifetime":
+                active_rights[feature] = "Lifetime"
+                continue
+            try:
+                expiry_ms = int(record.get("expires_at_ms") or 0)
+            except (TypeError, ValueError):
+                expiry_ms = 0
+            if expiry_ms > now_ms:
+                expiry_label = datetime.fromtimestamp(expiry_ms / 1000, shop_tz).strftime("%d.%m.%Y")
+                active_rights[feature] = "bis " + expiry_label
+            elif expiry_ms:
+                expiry_label = datetime.fromtimestamp(expiry_ms / 1000, shop_tz).strftime("%d.%m.%Y")
+                expired_rights[feature] = "abgelaufen am " + expiry_label
+
+        paid_orders = [
+            (code, order) for code, order in user["orders"]
+            if str(order.get("status") or "").strip().lower() == "paid"
+            and order.get("item") != "tourskip"
+        ]
+        pending_count = sum(
+            1 for _, order in user["orders"]
+            if str(order.get("status") or "").strip().lower() == "pending"
+        )
+        tier = license_tier(set(active_rights))
+        if tier in {"SILBER", "GOLD"}:
+            package_features = GOLD_FEATURES if tier == "GOLD" else SILVER_FEATURES
+            package_records = [records.get(feature) for feature in package_features]
+            if package_records and all(
+                isinstance(record, dict) and record.get("license_type") == "lifetime"
+                for record in package_records
+            ):
+                package_duration = "Lifetime"
+            else:
+                package_expiries = []
+                for record in package_records:
+                    if not isinstance(record, dict) or record.get("license_type") == "lifetime":
+                        continue
+                    try:
+                        expiry = int(record.get("expires_at_ms") or 0)
+                    except (TypeError, ValueError):
+                        expiry = 0
+                    if expiry > now_ms:
+                        package_expiries.append(expiry)
+                package_duration = (
+                    "bis " + datetime.fromtimestamp(min(package_expiries) / 1000, shop_tz).strftime("%d.%m.%Y")
+                    if package_expiries else "Laufzeit prüfen"
+                )
+            package_label = tier
+        elif active_rights:
+            package_duration = "Einzelrechte"
+            package_label = "Einzelrechte"
+        elif paid_orders:
+            package_duration = "Freischaltung prüfen"
+            package_label = "BEZAHLT – KEINE AKTIVEN RECHTE"
+        else:
+            package_duration = "–"
+            package_label = "FREE"
+
+        ordered_features = sorted(active_rights)
+        display_features = ", ".join(FEATURE_LABELS.get(feature, feature) for feature in ordered_features)
+        latest_paid = max(
+            paid_orders,
+            key=lambda entry: int(
+                (entry[1].get("paid_ts") or entry[1].get("ts") or {}).get(".sv", 0)
+                if isinstance(entry[1].get("paid_ts") or entry[1].get("ts"), dict)
+                else (entry[1].get("paid_ts") or entry[1].get("ts") or 0)
+            ),
+            default=None,
+        )
+        latest_paid_label = "–"
+        if latest_paid:
+            raw_ts = latest_paid[1].get("paid_ts") or latest_paid[1].get("ts") or 0
+            if isinstance(raw_ts, dict):
+                raw_ts = raw_ts.get(".sv") or 0
+            try:
+                latest_paid_label = datetime.fromtimestamp(int(raw_ts) / 1000, shop_tz).strftime("%d.%m.%Y")
+            except (TypeError, ValueError, OSError):
+                latest_paid_label = "Datum unbekannt"
+
+        rights_by_user[tid] = {
+            "records": records,
+            "active": active_rights,
+            "expired": expired_rights,
+            "orders": user["orders"],
+            "paid_orders": paid_orders,
+        }
+        overview_rows.append({
+            "Streamer": user["name"],
+            "Twitch-ID": tid,
+            "Aktiver Status": package_label,
+            "Laufzeit": package_duration,
+            "Aktive Rechte": len(active_rights),
+            "Rechte im Detail": display_features or "Keine aktiven Rechte",
+            "Bezahlte Bestellungen": len(paid_orders),
+            "Offene Bestellungen": pending_count,
+            "Letzter Kauf": latest_paid_label,
+        })
+
+    if not overview_rows:
+        st.info("Noch keine Shop-Konten, Bestellungen oder Lizenzrechte vorhanden.")
+    else:
+        status_counts = {
+            status: sum(1 for row in overview_rows if row["Aktiver Status"] == status)
+            for status in ("GOLD", "SILBER", "Einzelrechte", "BEZAHLT – KEINE AKTIVEN RECHTE", "FREE")
+        }
+        metric_cols = st.columns(5)
+        for col, status in zip(metric_cols, ("GOLD", "SILBER", "Einzelrechte", "Rechte prüfen", "FREE")):
+            key = "BEZAHLT – KEINE AKTIVEN RECHTE" if status == "Rechte prüfen" else status
+            col.metric(status, status_counts.get(key, 0))
+
+        rights_search = st.text_input(
+            "Streamer oder Twitch-ID suchen",
+            key="shop_rights_search",
+            placeholder="Name oder Twitch-ID …",
+        ).strip().lower()
+        visible_rights_rows = [
+            row for row in overview_rows
+            if not rights_search
+            or rights_search in row["Streamer"].lower()
+            or rights_search in row["Twitch-ID"]
+        ]
+        rights_df = pd.DataFrame(visible_rights_rows)
+        st.dataframe(
+            rights_df,
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Rechte im Detail": st.column_config.TextColumn("Rechte im Detail", width="large"),
+                "Aktive Rechte": st.column_config.NumberColumn("Aktive Rechte", format="%d"),
+            },
+        )
+
+        detail_options = sorted(
+            [tid for tid, user in shop_users.items()
+             if not rights_search or rights_search in user["name"].lower() or rights_search in tid],
+            key=lambda tid: shop_users[tid]["name"].lower(),
+        )
+        if detail_options:
+            selected_tid = st.selectbox(
+                "Alle Rechte und Bestellungen eines Kontos anzeigen",
+                detail_options,
+                format_func=lambda tid: f"{shop_users[tid]['name']} · {tid}",
+                key="shop_rights_detail_tid",
+            )
+            detail = rights_by_user[selected_tid]
+            st.markdown(f"**Aktive Rechte von {shop_users[selected_tid]['name']}**")
+            if detail["active"]:
+                active_rows = []
+                for feature, validity in sorted(detail["active"].items()):
+                    record = detail["records"].get(feature, {})
+                    sources = record.get("source_orders") if isinstance(record.get("source_orders"), dict) else {}
+                    source_codes = ", ".join(sorted({str(source).split(":")[0] for source in sources})) or "–"
+                    active_rows.append({
+                        "Funktion": FEATURE_LABELS.get(feature, feature),
+                        "Gültigkeit": validity,
+                        "Bestellquelle": source_codes,
+                    })
+                st.dataframe(pd.DataFrame(active_rows), hide_index=True, use_container_width=True)
+            else:
+                st.info("Für dieses Konto sind aktuell keine aktiven Kaufrechte gespeichert.")
+
+            if detail["expired"]:
+                with st.expander(f"Abgelaufene Rechte ({len(detail['expired'])})"):
+                    expired_rows = [
+                        {"Funktion": FEATURE_LABELS.get(feature, feature), "Status": validity}
+                        for feature, validity in sorted(detail["expired"].items())
+                    ]
+                    st.dataframe(pd.DataFrame(expired_rows), hide_index=True, use_container_width=True)
+
+            st.markdown("**Bestellverlauf dieses Kontos**")
+            account_orders = []
+            for code, order in detail["orders"]:
+                raw_ts = order.get("paid_ts") or order.get("ts") or 0
+                if isinstance(raw_ts, dict):
+                    raw_ts = raw_ts.get(".sv") or 0
+                try:
+                    date_label = datetime.fromtimestamp(int(raw_ts) / 1000, shop_tz).strftime("%d.%m.%Y %H:%M")
+                except (TypeError, ValueError, OSError):
+                    date_label = "–"
+                try:
+                    price_label = f"{float(order.get('price') or 0):.2f} €"
+                except (TypeError, ValueError):
+                    price_label = str(order.get("price") or "–")
+                account_orders.append({
+                    "Datum": date_label,
+                    "Bestellcode": code,
+                    "Artikel": order.get("item_name") or order.get("item") or "–",
+                    "Betrag": price_label,
+                    "Status": str(order.get("status") or "unbekannt"),
+                    "Gutschein": order.get("coupon") or "–",
+                    "Laufzeit": _order_duration_label(order),
+                })
+            if account_orders:
+                st.dataframe(
+                    pd.DataFrame(account_orders).sort_values("Datum", ascending=False),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+            else:
+                st.caption("Für dieses Konto wurde noch keine Bestellung gespeichert.")
+
+            if st.button(
+                "🔄 Bezahlte Bestellungen & Rechte dieses Kontos synchronisieren",
+                key=f"shop_sync_rights_{selected_tid}",
+                help="Überträgt ausschließlich Bestellungen mit Status paid und gleicher Twitch-ID erneut.",
+            ):
+                result = sync_paid_order_entitlements(selected_tid)
+                if result.get("errors"):
+                    st.error("Synchronisierung mit Fehlern: " + " · ".join(result["errors"][:8]))
+                else:
+                    st.success(
+                        f"{result.get('synced_orders', 0)} von {result.get('matched_orders', 0)} "
+                        "bezahlten Bestellungen wurden geprüft."
+                    )
+                st.rerun()
+
+    st.divider()
+    st.subheader("🧾 Bestellungen")
     df = pd.DataFrame([dict(o, order_id=k) for k, o in orders.items() if isinstance(o, dict)])
     if df.empty:
         st.info("Noch keine Bestellungen.")
