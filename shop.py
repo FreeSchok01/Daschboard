@@ -196,6 +196,12 @@ def active_features(tid, now_ms=None, include_free_week=True):
             except (TypeError, ValueError):
                 start, end = 0, 0
             if start <= now_ms < end and end > start:
+                # A temporary package trial grants features, never a purchased entitlement.
+                free_tier = str(free.get("license_tier") or "").upper()
+                if free_tier == "SILBER":
+                    active.update(SILVER_FEATURES)
+                elif free_tier == "GOLD":
+                    active.update(GOLD_FEATURES)
                 active.update(str(k) for k in free.get("features", []) if str(k) in FEATURE_LABELS)
                 for game in free.get("games", []) if isinstance(free.get("games"), list) else []:
                     active.update(GAME_FEATURES.get(str(game), []))
@@ -293,6 +299,7 @@ def _apply_order_license(order, order_code, force_lifetime=False):
                 game = FEATURE_GAMES.get(feature)
                 if game:
                     db.reference(f"game_flags/streamers/{tid}/{game}").set(True)
+    _sync_tour_skip_license_access(tid)
     return result
 
 
@@ -382,6 +389,7 @@ def migrate_all_legacy_paid_orders():
 
 def owned_features(tid):
     migrate_legacy_paid_orders(tid)
+    _sync_tour_skip_license_access(tid)
     return active_features(tid)
 
 
@@ -408,6 +416,50 @@ def feature_required_tier(feature):
     if feature in SILVER_FEATURES:
         return "SILBER"
     return None
+
+
+def _sync_tour_skip_license_access(tid):
+    """SILBER/GOLD include the tour skip while paid rights are active; Free Week does not."""
+    tid = str(tid or "").strip()
+    if not tid or "/" in tid:
+        return False
+
+    paid_features = active_features(tid, include_free_week=False)
+    tier = license_tier(paid_features)
+    ref = db.reference(f"tour_skip/{tid}")
+    current = ref.get()
+
+    # A separately paid 2-Euro skip is permanent and must never be overwritten.
+    if isinstance(current, dict) and current.get("source") == "payment":
+        return True
+
+    if tier in {"SILBER", "GOLD"}:
+        required = GOLD_FEATURES if tier == "GOLD" else SILVER_FEATURES
+        records = db.reference(f"shop/entitlements/{tid}").get() or {}
+        expiries = []
+        for feature in required:
+            record = records.get(feature) if isinstance(records, dict) else None
+            if isinstance(record, dict) and record.get("license_type") != "lifetime":
+                try:
+                    expiry = int(record.get("expires_at_ms") or 0)
+                except (TypeError, ValueError):
+                    expiry = 0
+                if expiry:
+                    expiries.append(expiry)
+        expires_at_ms = min(expiries) if expiries else None
+        if (not isinstance(current, dict) or current.get("source") != "license"
+                or current.get("tier") != tier or current.get("expires_at_ms") != expires_at_ms):
+            ref.set({
+                "source": "license",
+                "tier": tier,
+                "expires_at_ms": expires_at_ms,
+                "updated_at_ms": int(time.time() * 1000),
+            })
+        return True
+
+    if isinstance(current, dict) and current.get("source") == "license":
+        ref.delete()
+    return False
 
 
 def feature_is_unlocked(features, feature):
@@ -772,7 +824,9 @@ def fulfill(code, manual=False, payment_id=None):
     except _Skip:
         return False, "Die Bestellung wird gerade verarbeitet oder ist schon verbucht."
     if order.get("item") == "tourskip":
-        db.reference(f"tour_skip/{order['tid']}").set({"order": order_code, "ts": {".sv": "timestamp"}})
+        db.reference(f"tour_skip/{order['tid']}").set({
+            "order": order_code, "source": "payment", "ts": {".sv": "timestamp"}
+        })
         return True, f"✅ Zahlung erhalten! Danke für deine Spende. Das Überspringen ist für **{order['name']}** freigeschaltet. Klicke in der App auf „Ich habe bezahlt – prüfen“."
     try:
         _apply_order_license(order, order_code)
@@ -1481,7 +1535,9 @@ def retry_shop_order(order_code, expected_tid):
     status = str(order.get("status") or "").lower()
     if status == "paid":
         if order.get("item") == "tourskip":
-            db.reference(f"tour_skip/{expected_tid}").set({"order": code, "ts": {".sv": "timestamp"}})
+            db.reference(f"tour_skip/{expected_tid}").set({
+                "order": code, "source": "payment", "ts": {".sv": "timestamp"}
+            })
             return True, "Das Überspringen des Rundgangs wurde wiederhergestellt."
         # Bereits bezahlte Bestellungen dürfen nur die Lizenzschreibvorgänge reparieren.
         return fulfill(code, manual=True, payment_id=f"repair:{code}")
@@ -1871,7 +1927,7 @@ SKIP_PRICE = "2.00"
 def render_tour_skip():
     """Öffentliche Seite /?skip=1&u=<twitchname>: 2 € Spende, um den Rundgang in der App zu überspringen."""
     st.markdown(CSS, unsafe_allow_html=True)
-    st.markdown('<div class="hero"><h1>⏭ Rundgang überspringen</h1><p>Einmalig 2 € Spende. Danach kannst du jeden Rundgang in der App überspringen.</p>'
+    st.markdown('<div class="hero"><h1>⏭ Rundgang überspringen</h1><p>Einmalig 2 € für FREE. Mit einer aktiven SILBER- oder GOLD-Lizenz ist das Überspringen bereits enthalten.</p>'
                 '<div class="steps"><span>1 · Twitch-Name eingeben</span><span>2 · Code erzeugen</span><span>3 · Per Tip bezahlen</span><span>4 · In der App prüfen</span></div></div>',
                 unsafe_allow_html=True)
     name = st.text_input("Dein Twitch-Name", value=str(st.query_params.get("u", "")), placeholder="z.B. meinkanal")
@@ -1885,8 +1941,16 @@ def render_tour_skip():
     if st.session_state.get("skip_tid") != tid:
         st.session_state.pop("skip_order", None)
         st.session_state["skip_tid"] = tid
-    if db.reference(f"tour_skip/{tid}").get():
-        st.success(f"✅ Für **{p.get('twitch_username')}** ist das Überspringen schon freigeschaltet. Klicke in der App auf „Ich habe bezahlt – prüfen“.")
+    _sync_tour_skip_license_access(tid)
+    skip_record = db.reference(f"tour_skip/{tid}").get()
+    if skip_record:
+        if isinstance(skip_record, dict) and skip_record.get("source") == "license":
+            st.success(
+                f"✅ Das Überspringen des Rundgangs ist für **{p.get('twitch_username')}** "
+                f"über die aktive **{skip_record.get('tier', 'SILBER')}-Lizenz** enthalten."
+            )
+        else:
+            st.success(f"✅ Für **{p.get('twitch_username')}** ist das Überspringen schon freigeschaltet. Klicke in der App auf „Ich habe bezahlt – prüfen“.")
         return
     if not st.session_state.get("skip_order"):
         st.caption(f"Konto: **{p.get('twitch_username')}**")
@@ -1906,17 +1970,29 @@ def render_tour_skip():
 
 def admin_free_week_panel():
     """Global timed access override shown inside Admin → Game-Freigaben."""
-    st.subheader("🎉 Free Week – zeitlich begrenzte globale Freigabe")
+    st.subheader("🎉 Free Weekend / Free Week – zeitlich begrenzte globale Freigabe")
     free_cfg = db.reference("shop/free_week").get() or {}
     with st.form("shop_free_week"):
         fw_enabled = st.toggle("Free Week aktivieren", value=bool(free_cfg.get("enabled", False)))
         current_features = [key for key in free_cfg.get("features", []) if key in FEATURE_LABELS and not key.startswith("legacy.")]
-        fw_features = st.multiselect(
-            "Inhalte für alle freigeben",
-            options=[key for key in FEATURE_LABELS if not key.startswith("legacy.")],
-            default=current_features,
-            format_func=lambda key: FEATURE_LABELS[key],
-        )
+        saved_tier = str(free_cfg.get("license_tier") or "").upper()
+        tier_options = ["Eigene Funktionsauswahl", "SILBER komplett testen", "GOLD komplett testen"]
+        tier_index = 1 if saved_tier == "SILBER" else (2 if saved_tier == "GOLD" else 0)
+        fw_mode = st.selectbox("Freigabe für das Free Weekend / Free Week", tier_options, index=tier_index)
+        fw_tier = "SILBER" if fw_mode.startswith("SILBER") else ("GOLD" if fw_mode.startswith("GOLD") else "")
+        if fw_tier == "SILBER":
+            fw_features = list(SILVER_FEATURES)
+            st.caption("Alle SILBER-Funktionen werden im gewählten Zeitraum testweise freigegeben.")
+        elif fw_tier == "GOLD":
+            fw_features = list(GOLD_FEATURES)
+            st.caption("Alle SILBER- und GOLD-Funktionen werden im gewählten Zeitraum testweise freigegeben.")
+        else:
+            fw_features = st.multiselect(
+                "Einzelne Inhalte für alle freigeben",
+                options=[key for key in FEATURE_LABELS if not key.startswith("legacy.")],
+                default=current_features,
+                format_func=lambda key: FEATURE_LABELS[key],
+            )
         shop_tz = ZoneInfo("Europe/Berlin")
         now_local = datetime.now(shop_tz)
         current_start = datetime.fromtimestamp(int(free_cfg.get("starts_at_ms") or int(now_local.timestamp() * 1000)) / 1000, shop_tz)
@@ -1925,7 +2001,7 @@ def admin_free_week_panel():
         fw_start_time = st.time_input("Startzeit", value=current_start.time().replace(second=0, microsecond=0), key="shop_fw_start_time")
         fw_end_date = st.date_input("Enddatum", value=current_end.date(), key="shop_fw_end_date")
         fw_end_time = st.time_input("Endzeit", value=current_end.time().replace(second=0, microsecond=0), key="shop_fw_end_time")
-        fw_saved = st.form_submit_button("Free Week speichern")
+        fw_saved = st.form_submit_button("Free Weekend speichern")
     if fw_saved:
         start_dt = datetime.combine(fw_start_date, fw_start_time, tzinfo=ZoneInfo("Europe/Berlin"))
         end_dt = datetime.combine(fw_end_date, fw_end_time, tzinfo=ZoneInfo("Europe/Berlin"))
@@ -1941,6 +2017,8 @@ def admin_free_week_panel():
                 "starts_at_ms": start_ms, "ends_at_ms": end_ms,
                 "updated_at_ms": int(time.time() * 1000),
             }
+            if fw_tier:
+                free_week_payload["license_tier"] = fw_tier
             db.reference("shop/free_week").set(free_week_payload)
             db.reference("game_flags/free_week").set(free_week_payload)
             st.success("Free Week gespeichert. Die Freigabe gilt für alle Nutzer nur innerhalb des gewählten Zeitfensters.")

@@ -1060,3 +1060,80 @@ def test_v6_rebuilding_licences_after_refund_keeps_other_paid_rights(memory_db):
     assert "game.slot" not in remaining
     assert "panel.duels" in remaining
     assert memory_db.reference("game_flags/streamers/refund-user/slot").get() is None
+
+
+
+def test_free_week_can_temporarily_grant_complete_silver_or_gold_without_paid_license(memory_db):
+    now_ms = int(time.time() * 1000)
+    memory_db.reference("shop/free_week").set({
+        "enabled": True,
+        "license_tier": "GOLD",
+        "features": sorted(shop.GOLD_FEATURES),
+        "starts_at_ms": now_ms - 1000,
+        "ends_at_ms": now_ms + 60_000,
+    })
+
+    temporary = shop.active_features("weekend-user", now_ms=now_ms)
+    paid = shop.active_features("weekend-user", now_ms=now_ms, include_free_week=False)
+
+    assert shop.license_tier(temporary) == "GOLD"
+    assert paid == set()
+    assert shop.license_tier(paid) == "FREE"
+
+
+def test_silver_license_includes_tour_skip_only_while_paid_entitlement_is_active(memory_db):
+    order = {
+        "tid": "tour-silver-user",
+        "name": "TourSilver",
+        "licenses": [{
+            "product_id": "license_silver",
+            "features": sorted(shop.SILVER_FEATURES),
+            "games": [],
+            "duration_months": 0,
+            "duration_days": 7,
+        }],
+    }
+
+    shop._apply_order_license(order, "SDX-ABC234")
+    skip = memory_db.reference("tour_skip/tour-silver-user").get()
+    assert skip["source"] == "license"
+    assert skip["tier"] == "SILBER"
+    assert skip["expires_at_ms"] > int(time.time() * 1000)
+
+    entitlements = memory_db.reference("shop/entitlements/tour-silver-user").get()
+    for record in entitlements.values():
+        record["expires_at_ms"] = int(time.time() * 1000) - 1
+    memory_db.reference("shop/entitlements/tour-silver-user").set(entitlements)
+
+    assert shop._sync_tour_skip_license_access("tour-silver-user") is False
+    assert memory_db.reference("tour_skip/tour-silver-user").get() is None
+
+
+def test_paid_two_euro_tour_skip_is_never_overwritten_by_license_sync(memory_db):
+    memory_db.reference("tour_skip/tour-paid-user").set({
+        "source": "payment",
+        "order": "SDX-ABC234",
+        "ts": int(time.time() * 1000),
+    })
+
+    assert shop._sync_tour_skip_license_access("tour-paid-user") is True
+    assert memory_db.reference("tour_skip/tour-paid-user").get()["source"] == "payment"
+
+
+def test_dashboard_free_week_status_includes_exact_berlin_period():
+    now_ms = int(time.time() * 1000)
+    status = streamer_dashboard._free_week_status(
+        now_ms=now_ms,
+        config={
+            "enabled": True,
+            "license_tier": "SILBER",
+            "starts_at_ms": now_ms - 60_000,
+            "ends_at_ms": now_ms + 3_600_000,
+        },
+    )
+
+    assert status["state"] == "active"
+    assert status["tier"] == "SILBER"
+    assert status["start"].endswith("Uhr")
+    assert status["end"].endswith("Uhr")
+    assert status["start"] != status["end"]
