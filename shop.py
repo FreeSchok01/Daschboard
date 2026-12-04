@@ -88,7 +88,8 @@ GAME_FEATURES_ALL = ["game.arena", "game.mining", "game.hilo", "game.slot", "gam
 HEIST_FEATURES = ["heist.bank", "heist.train", "heist.treasure", "heist.casino", "heist.jail", "heist.breakout", "heist.gangs", "heist.safecracker", "heist.pickpocket"]
 PROGRESSION_FEATURES = ["progress.daily_quests", "progress.weekly_quests", "progress.achievements", "progress.pets", "progress.album", "progress.levels", "progress.daily_rewards"]
 PANEL_PLUS_FEATURES = ["panel.duels", "panel.lottery", "panel.scratch_cards", "panel.savings", "panel.store_plus"]
-DURATION_OPTIONS = ((-7, "7 Tage"), (1, "1 Monat"), (3, "3 Monate"), (6, "6 Monate"), (12, "1 Jahr"), (0, "Lifetime"))
+DURATION_OPTIONS = ((1, "1 Monat"), (3, "3 Monate"), (6, "6 Monate"), (12, "12 Monate"), (0, "Lifetime"))
+LICENSE_DURATION_OPTIONS = ((-7, "7 Tage"), (1, "1 Monat"), (3, "3 Monate"), (6, "6 Monate"), (12, "1 Jahr"), (0, "Lifetime"))
 
 
 def _license_duration_prices(lifetime_price):
@@ -866,7 +867,8 @@ def _card(iid, it, items, have, cart, have_features=None):
     have_features = set(have_features or ())
     pack = it.get("kind") == "pack"
     owned = bool(features) and features <= have_features
-    configured = [(months, label, duration_price(it, months)) for months, label in DURATION_OPTIONS]
+    duration_options = LICENSE_DURATION_OPTIONS if it.get("product_type") == "platform_license" else DURATION_OPTIONS
+    configured = [(months, label, duration_price(it, months)) for months, label in duration_options]
     configured = [(m, label, price) for m, label, price in configured if price is not None]
     choices = [months for months, _, _ in configured]
     labels = {months: label for months, label, _ in configured}
@@ -1551,7 +1553,7 @@ def _cart_box(tid, name, items, have, have_features=None):
             )
             st.markdown('<div class="sd-shop-legal">🔒 Kaufrechte werden deinem Twitch-Konto zugeordnet.</div>', unsafe_allow_html=True)
             return
-        duration_labels = {months: label for months, label in DURATION_OPTIONS}
+        duration_labels = {months: label for months, label in DURATION_OPTIONS + LICENSE_DURATION_OPTIONS}
         for item_id in ids:
             months = int(durations.get(item_id, 0))
             price = duration_price(items[item_id], months)
@@ -1855,7 +1857,7 @@ def admin_shop_panel(games):
     license_items = [(k, v) for k, v in items.items() if v.get("product_type") == "platform_license"]
     pack_items = [(k, v) for k, v in items.items() if v.get("kind") == "pack" and v.get("product_type") != "platform_license"]
     active_count = sum(1 for _, item in items.items() if item.get("active", True))
-    configured_count = sum(1 for _, item in items.items() if all(duration_price(item, months) is not None for months, _ in DURATION_OPTIONS))
+    configured_count = sum(1 for _, item in items.items() if all(duration_price(item, months) is not None for months, _ in (LICENSE_DURATION_OPTIONS if item.get("product_type") == "platform_license" else DURATION_OPTIONS)))
     m1, m2, m3 = st.columns(3)
     m1.metric("Artikel gesamt", len(items))
     m2.metric("Im Shop aktiv", active_count)
@@ -1932,9 +1934,10 @@ def admin_shop_panel(games):
                             is_license = item.get("product_type") == "platform_license"
                             kind_label = "💎 PLATTFORM-LIZENZ" if is_license else ("🎁 PACK" if kind == "pack" else "🎮 EINZEL-GAME")
                             configured_terms = len(item.get("duration_prices", {})) if isinstance(item.get("duration_prices"), dict) else 0
-                            ready_terms = sum(1 for months, _ in DURATION_OPTIONS if duration_price(item, months) is not None)
-                            ready = ready_terms == len(DURATION_OPTIONS)
-                            state_label = f"{ready_terms}/{len(DURATION_OPTIONS)} Lizenzlaufzeiten konfiguriert" if is_license else f"{ready_terms}/{len(DURATION_OPTIONS)} Laufzeiten konfiguriert"
+                            item_duration_options = LICENSE_DURATION_OPTIONS if is_license else DURATION_OPTIONS
+                            ready_terms = sum(1 for months, _ in item_duration_options if duration_price(item, months) is not None)
+                            ready = ready_terms == len(item_duration_options)
+                            state_label = f"{ready_terms}/{len(item_duration_options)} Lizenzlaufzeiten konfiguriert" if is_license else f"{ready_terms}/{len(item_duration_options)} Laufzeiten konfiguriert"
                             state_class = "shop-admin-ready" if ready else "shop-admin-missing"
                             st.markdown(
                                 f"<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap'>"
@@ -1954,7 +1957,8 @@ def admin_shop_panel(games):
                                 else:
                                     st.caption("Lege für dieses Produkt eigene Preise für jede Laufzeit fest.")
                                 price_cols = st.columns(3)
-                                for index, (months, duration_label) in enumerate(DURATION_OPTIONS):
+                                item_duration_options = LICENSE_DURATION_OPTIONS if is_license else DURATION_OPTIONS
+                                for index, (months, duration_label) in enumerate(item_duration_options):
                                     duration_key = "7d" if months == -7 else ("lifetime" if months == 0 else str(months))
                                     raw_value = current_prices.get(duration_key)
                                     try:
@@ -1980,7 +1984,7 @@ def admin_shop_panel(games):
                                     use_container_width=True,
                                 )
                             if saved:
-                                if len(price_values) != len(DURATION_OPTIONS) or any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
+                                if len(price_values) != len(item_duration_options) or any(value is None or not 0.50 <= float(value) <= 500.00 for value in price_values.values()):
                                     st.error("Bitte trage alle sechs Laufzeitpreise zwischen 0,50 € und 500,00 € ein.")
                                 else:
                                     saved_prices = {key: round(float(value), 2) for key, value in price_values.items()}
