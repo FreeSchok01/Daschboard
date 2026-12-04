@@ -851,8 +851,14 @@ def test_v6_shop_catalog_has_the_approved_products_and_term_prices():
     assert len(items) == 17
     assert {"license_silver", "license_gold"} <= set(items)
     assert all(item["active"] is False for item in items.values())
-    assert items["license_silver"]["duration_prices"] == {"lifetime": 29.99}
-    assert items["license_gold"]["duration_prices"] == {"lifetime": 59.99}
+    assert items["license_silver"]["duration_prices"] == {
+        "7d": "2.99", "1": "5.99", "3": "10.49", "6": "16.49",
+        "12": "23.99", "lifetime": "29.99",
+    }
+    assert items["license_gold"]["duration_prices"] == {
+        "7d": "5.99", "1": "11.99", "3": "20.99", "6": "32.99",
+        "12": "47.99", "lifetime": "59.99",
+    }
     assert items["license_silver"]["pricing_required"] is False
     assert items["license_gold"]["pricing_required"] is False
     assert shop.license_tier(set()) == "FREE"
