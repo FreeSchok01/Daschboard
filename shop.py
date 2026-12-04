@@ -1460,7 +1460,54 @@ def handle_paypal_return(paypal_order_id, payer_id=""):
         return False, "Die PayPal-Zahlung konnte nicht verifiziert werden. Bitte versuche es erneut oder kontaktiere den Support."
 
 
-def _order_box():
+def retry_shop_order(order_code, expected_tid):
+    """Prüft eine Bestellung erneut und repariert bezahlte, aber unvollständig freigeschaltete Käufe."""
+    code = str(order_code or "").strip().upper()
+    if not re.fullmatch(r"SDX-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}", code):
+        return False, "Der Bestellcode ist ungültig."
+    order = db.reference(f"shop/orders/{code}").get()
+    if not isinstance(order, dict):
+        return False, "Die Bestellung wurde im Shop nicht gefunden."
+    if str(order.get("tid") or "") != str(expected_tid or ""):
+        return False, "Diese Bestellung gehört nicht zum aktuell ausgewählten Twitch-Konto."
+
+    status = str(order.get("status") or "").lower()
+    if status == "paid":
+        if order.get("item") == "tourskip":
+            db.reference(f"tour_skip/{expected_tid}").set({"order": code, "ts": {".sv": "timestamp"}})
+            return True, "Das Überspringen des Rundgangs wurde wiederhergestellt."
+        # Bereits bezahlte Bestellungen dürfen nur die Lizenzschreibvorgänge reparieren.
+        return fulfill(code, manual=True, payment_id=f"repair:{code}")
+    if status != "pending":
+        return False, f"Die Bestellung hat den Status „{status or 'unbekannt'}“ und kann nicht freigeschaltet werden."
+
+    provider = str(order.get("payment_provider") or "").lower()
+    if provider == "tebex":
+        return handle_tebex_return(code)
+    if provider == "paypal":
+        paypal_order_id = str(order.get("paypal_order_id") or "")
+        if not paypal_order_id:
+            return False, "Zur PayPal-Bestellung fehlt die Zahlungskennung. Bitte kontaktiere den Support."
+        return handle_paypal_return(paypal_order_id)
+    # StreamElements / bisheriger Tip-Ablauf: Betrag und Bestellcode werden erneut geprüft.
+    return fulfill(code)
+
+
+def _render_order_retry_button(code, state_key, expected_tid):
+    if st.button("🔄 Zahlung erneut prüfen / Lizenz freischalten", key=f"retry_shop_order_{code}",
+                 use_container_width=True):
+        ok, message = retry_shop_order(code, expected_tid)
+        if ok:
+            st.session_state.pop(state_key, None)
+            st.session_state.pop(f"tebex_url_{code}", None)
+            st.session_state.pop(f"paypal_url_{code}", None)
+            st.session_state["flash"] = message
+            st.rerun()
+        else:
+            st.warning(message)
+
+
+def _order_box(expected_tid=None):
     key = "skip_order" if st.session_state.get("skip_order") else "order"
     code, price = st.session_state[key]
     with st.container(border=True):
@@ -1499,7 +1546,10 @@ def _order_box():
                         st.rerun()
                     else:
                         st.session_state[f"tebex_url_{code}"] = checkout_url
-            if checkout_url:
+            order_now = db.reference(f"shop/orders/{code}").get() or {}
+            if str(order_now.get("status") or "") == "paid":
+                st.success("Zahlung ist im Shop verbucht. Die Lizenzrechte werden geprüft.")
+            elif checkout_url:
                 st.link_button(
                     "🔒 Sicher mit Tebex bezahlen",
                     checkout_url,
@@ -1507,9 +1557,40 @@ def _order_box():
                     use_container_width=True,
                 )
                 st.caption("Der Zahlbetrag und die Währung werden vor der Freischaltung geprüft. Je nach Land kann Tebex Steuern im Checkout ausweisen.")
-                st.info("Wenn du den Checkout abbrichst, wird nichts freigeschaltet.")
-            order_now = db.reference(f"shop/orders/{code}").get() or {}
-            if not order_now.get("tebex_basket_ident"):
+            if str(order_now.get("status") or "") in {"pending", "paid"} and expected_tid:
+                _render_order_retry_button(code, key, expected_tid)
+            if str(order_now.get("status") or "") == "pending" and not order_now.get("tebex_basket_ident"):
+                if st.button("Bestellung abbrechen", use_container_width=True, key=f"cancel_order_{code}"):
+                    cancel_order(code)
+                    st.session_state.pop(key, None)
+                    st.rerun()
+        elif key == "order" and _paypal_config():
+            st.markdown(
+                '<div class="sd-shop-checkout-step"><span class="sd-shop-checkout-num">1</span>'
+                '<div><b>Sicher mit PayPal bezahlen</b><span>PayPal bestätigt die Zahlung direkt an StreamDex; danach wird dein Lizenzpaket freigeschaltet.</span></div></div>',
+                unsafe_allow_html=True,
+            )
+            saved_order = db.reference(f"shop/orders/{code}").get() or {}
+            paypal_url = str(st.session_state.get(f"paypal_url_{code}") or saved_order.get("paypal_approval_url") or "")
+            paypal_error = st.session_state.pop(f"paypal_error_{code}", "")
+            if paypal_error:
+                st.warning(paypal_error)
+            if str(saved_order.get("status") or "") == "paid":
+                st.success("Zahlung ist im Shop verbucht. Die Lizenzrechte werden geprüft.")
+            elif not paypal_url:
+                if st.button("PayPal-Checkout vorbereiten", type="primary", use_container_width=True):
+                    try:
+                        paypal_url = create_paypal_checkout(code)
+                    except (RuntimeError, ValueError) as exc:
+                        st.session_state[f"paypal_error_{code}"] = str(exc)
+                        st.rerun()
+                    else:
+                        st.session_state[f"paypal_url_{code}"] = paypal_url
+            if paypal_url and str(saved_order.get("status") or "") != "paid":
+                st.link_button("💳 Sicher mit PayPal bezahlen", paypal_url, type="primary", use_container_width=True)
+            if str(saved_order.get("status") or "") in {"pending", "paid"} and expected_tid:
+                _render_order_retry_button(code, key, expected_tid)
+            if str(saved_order.get("status") or "") == "pending":
                 if st.button("Bestellung abbrechen", use_container_width=True, key=f"cancel_order_{code}"):
                     cancel_order(code)
                     st.session_state.pop(key, None)
@@ -1534,16 +1615,17 @@ def _order_box():
                 use_container_width=True,
             )
             st.caption("Das Code-Feld hat eine Kopierfunktion. StreamElements unterstützt hier kein verlässlich dokumentiertes automatisches Vorbefüllen der Nachricht.")
-            if st.button("Zahlung prüfen", type="primary", use_container_width=True):
-                ok, msg = fulfill(code)
-                if ok:
-                    if key == "order":
-                        st.session_state["download_order_code"] = code
-                    st.session_state.pop(key, None)
-                    st.balloons()
-                    st.success(msg)
-                else:
-                    st.warning(msg)
+            if expected_tid:
+                _render_order_retry_button(code, key, expected_tid)
+            else:
+                if st.button("Zahlung prüfen", type="primary", use_container_width=True):
+                    ok, msg = fulfill(code)
+                    if ok:
+                        st.session_state.pop(key, None)
+                        st.session_state["flash"] = msg
+                        st.rerun()
+                    else:
+                        st.warning(msg)
             if st.button("Bestellung abbrechen", use_container_width=True, key=f"cancel_order_{code}"):
                 cancel_order(code)
                 st.session_state.pop(key, None)
@@ -1758,7 +1840,7 @@ def render_shop(games):
     _, right = st.columns([2.15, 1], gap="large")
     with right:
         if st.session_state.get("order"):
-            _order_box()
+            _order_box(expected_tid=tid)
         else:
             _cart_box(tid, profile.get("twitch_username"), items, have, have_features)
 
@@ -1805,7 +1887,7 @@ def render_tour_skip():
             st.session_state["skip_order"] = (code, SKIP_PRICE)
             st.rerun()
     else:
-        _order_box()
+        _order_box(expected_tid=tid)
     with st.expander("Rechtliches"):
         sec = st.secrets.get("shop", {})
         st.markdown(f"[Impressum]({sec.get('impressum_url', '#')}) · [AGB]({sec.get('agb_url', '#')}) · [Widerruf]({sec.get('widerruf_url', '#')})")
