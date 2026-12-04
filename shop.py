@@ -330,11 +330,22 @@ def _normalize_order_grant_duration(grant, force_lifetime=False):
             return 0, 7
         if compact in {"lifetime", "lebenslang", "unbegrenzt", "dauerhaft"}:
             return 0, 0
+        month_labels = {
+            "1monat": 1, "1monate": 1, "1month": 1,
+            "3monate": 3, "3months": 3,
+            "6monate": 6, "6months": 6,
+            "12monate": 12, "12months": 12,
+            "1jahr": 12, "1year": 12,
+        }
+        if compact in month_labels:
+            return month_labels[compact], 0
         try:
             number = int(value)
         except (TypeError, ValueError):
             raise ValueError(f"Ungültiger Laufzeitwert ({unit}).")
-        if number == -7:
+        if number == -7 or (number == 7 and unit == "Monate"):
+            # -7 is the current shop sentinel; some older voucher orders stored
+            # the same seven-day term as a positive 7 in duration_months.
             return 0, 7
         if unit in {"days", "Tage"}:
             return 0, number
@@ -353,10 +364,13 @@ def _normalize_order_grant_duration(grant, force_lifetime=False):
         or grant.get("term") or grant.get("laufzeit") or ""
     )
     if text_term:
-        _, text_days = parse(text_term, "Laufzeit")
+        text_months, text_days = parse(text_term, "Laufzeit")
         if text_days:
             days = text_days
             months = 0
+        elif text_months:
+            months = text_months
+            days = 0
         elif str(text_term).strip().casefold() in {"lifetime", "lebenslang", "unbegrenzt", "dauerhaft"}:
             months = days = 0
 
