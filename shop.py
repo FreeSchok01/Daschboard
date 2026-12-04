@@ -224,6 +224,48 @@ def _order_access_features(order):
     return resolved
 
 
+def _license_grant_duration_label(grant):
+    """Readable duration stored in an order's immutable license grant."""
+    if not isinstance(grant, dict):
+        return "Nicht hinterlegt"
+    try:
+        days = int(grant.get("duration_days") or 0)
+        months = int(grant.get("duration_months") or 0)
+    except (TypeError, ValueError):
+        return "Ungültige Laufzeit"
+    if days == 7 and months == 0:
+        return "7 Tage"
+    if days == 0 and months == 0:
+        return "Lifetime"
+    if days == 0 and months == 1:
+        return "1 Monat"
+    if days == 0 and months == 3:
+        return "3 Monate"
+    if days == 0 and months == 6:
+        return "6 Monate"
+    if days == 0 and months == 12:
+        return "1 Jahr"
+    return "Ungültige Laufzeit"
+
+
+def _order_duration_label(order):
+    """Combine the stored durations for all products in an order without guessing."""
+    if not isinstance(order, dict):
+        return "Nicht hinterlegt"
+    grants = order.get("licenses")
+    if isinstance(grants, list) and grants:
+        labels = [_license_grant_duration_label(grant) for grant in grants]
+        return " + ".join(labels)
+    # Legacy records may have explicit top-level duration fields.
+    if "duration_days" in order or "duration_months" in order:
+        return _license_grant_duration_label({
+            "duration_days": order.get("duration_days", 0),
+            "duration_months": order.get("duration_months", 0),
+        })
+    # Never infer Lifetime only because an old row omitted its duration.
+    return "Laufzeit nicht gespeichert"
+
+
 def _add_calendar_months_ms(timestamp_ms, months):
     dt = datetime.fromtimestamp(int(timestamp_ms) / 1000, tz=timezone.utc)
     index = dt.month - 1 + int(months)
@@ -816,7 +858,11 @@ def create_cart_order(tid, name, ids, items, coupon="", gift=None, durations=Non
         except _Skip:
             raise ValueError("Das Guthaben dieses Gutscheins reicht nicht mehr.")
     features = sorted({feature for grant in licenses for feature in grant["features"]})
-    order = {"tid": tid, "name": name, "item": "cart", "item_name": " + ".join(items[i]["name"] for i in ids)[:200],
+    item_names = [
+        f"{items[item_id]['name']} · {_license_grant_duration_label(grant)}"
+        for item_id, grant in zip(ids, licenses)
+    ]
+    order = {"tid": tid, "name": name, "item": "cart", "item_name": " + ".join(item_names)[:200],
              "items": ids, "games": games, "features": features, "licenses": licenses,
              "price": _price(final), "gross": _price(total), "status": "pending", "ts": {".sv": "timestamp"}}
     if ok:
@@ -2304,7 +2350,27 @@ def admin_shop_panel(games):
     c1, c2 = st.columns(2)
     c1.metric("Umsatz (brutto, vor Gebühren)", f"{paid['price'].sum():.2f} €")
     c2.metric("Bezahlte Bestellungen", len(paid))
-    st.dataframe(df[["ts", "name", "item_name", "price", "status", "order_id"] + [c for c in ("gift_from", "gift_msg") if c in df]].sort_values("ts", ascending=False), hide_index=True, use_container_width=True)
+    # Alte Bestellungen behalten ihren ursprünglichen item_name. Die Laufzeit wird
+    # deshalb zusätzlich aus dem gespeicherten Lizenzbeleg gelesen und sichtbar gemacht.
+    duration_by_order = {
+        str(code): _order_duration_label(order)
+        for code, order in orders.items() if isinstance(order, dict)
+    }
+    df["Laufzeit"] = df["order_id"].map(lambda code: duration_by_order.get(str(code), "Laufzeit nicht gespeichert"))
+    df["Artikel / Laufzeit"] = df.apply(
+        lambda row: (
+            str(row.get("item_name") or "")
+            if str(row.get("item_name") or "").endswith(" · " + str(row.get("Laufzeit") or ""))
+            or str(row.get("Laufzeit") or "") in {"Laufzeit nicht gespeichert", "Nicht hinterlegt"}
+            else f"{row.get('item_name') or ''} · {row.get('Laufzeit')}"
+        ),
+        axis=1,
+    )
+    st.dataframe(
+        df[["ts", "name", "Artikel / Laufzeit", "Laufzeit", "price", "status", "order_id"]
+           + [c for c in ("gift_from", "gift_msg") if c in df]].sort_values("ts", ascending=False),
+        hide_index=True, use_container_width=True,
+    )
     with st.expander("🗑️ Bestellungen löschen"):
         lab = {r.order_id: f"{r.order_id} · {r.name} · {str(r.item_name)[:40]} · {r.price:.2f} € · {r.status}" for r in df.itertuples()}
         sel = st.multiselect("Bestellungen", list(lab), format_func=lab.get)

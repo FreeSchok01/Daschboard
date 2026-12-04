@@ -882,6 +882,47 @@ def test_v6_shop_catalog_has_the_approved_products_and_term_prices():
     assert shop.duration_price({"price": 4.99, "pricing_required": True}, 1) is None
 
 
+def test_order_duration_label_reads_seven_day_license_from_grant():
+    order = {
+        "item_name": "🥈 StreamDex SILBER",
+        "licenses": [{
+            "product_id": "license_silver",
+            "features": sorted(shop.SILVER_FEATURES),
+            "duration_months": 0,
+            "duration_days": 7,
+        }],
+    }
+
+    assert shop._order_duration_label(order) == "7 Tage"
+
+
+def test_order_duration_label_does_not_guess_lifetime_for_missing_legacy_term():
+    order = {"item_name": "🥈 StreamDex SILBER", "status": "paid"}
+
+    assert shop._order_duration_label(order) == "Laufzeit nicht gespeichert"
+
+
+def test_new_silver_order_name_includes_selected_seven_day_term(memory_db):
+    games = {
+        "arena": "Arena", "mining": "Minen", "hilo": "Hi-Lo",
+        "slot": "Slot", "megaslot": "Mega Slot", "fishing": "Angeln",
+        "farming": "Farm", "race": "Racing",
+    }
+    items = shop.default_items(games)
+    code, price = shop.create_cart_order(
+        tid="freeschok",
+        name="freeschok",
+        ids=["license_silver"],
+        items=items,
+        durations={"license_silver": -7},
+    )
+
+    order = memory_db.reference(f"shop/orders/{code}").get()
+    assert order["licenses"][0]["duration_days"] == 7
+    assert "7 Tage" in order["item_name"]
+    assert order["price"] == price
+
+
 def test_retry_shop_order_repairs_paid_silver_order(memory_db):
     order_code = "SDX-ABC234"
     memory_db.reference(f"shop/orders/{order_code}").set({
