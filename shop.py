@@ -503,6 +503,54 @@ def owned_features(tid):
     return active_features(tid)
 
 
+def sync_paid_order_entitlements(tid):
+    """Repair and mirror every paid order for exactly one Twitch account.
+
+    This is deliberately independent of the one-time legacy migration marker:
+    an admin can safely rerun it when an earlier licence write was incomplete.
+    The immutable order/grant snapshot remains the source of truth.
+    """
+    tid = str(tid or "").strip()
+    if not tid or not tid.isdigit():
+        raise ValueError("Für die Lizenzübertragung wird eine gültige Twitch-ID benötigt.")
+
+    orders = db.reference("shop/orders").get() or {}
+    matched = synced = 0
+    errors = []
+    if isinstance(orders, dict):
+        for order_id, order in orders.items():
+            if (not isinstance(order, dict)
+                    or order.get("status") != "paid"
+                    or str(order.get("tid") or "").strip() != tid
+                    or order.get("item") == "tourskip"):
+                continue
+            matched += 1
+            try:
+                grants = order.get("licenses")
+                if isinstance(grants, list) and grants:
+                    # Current orders carry the exact selected term (including 7 days).
+                    _apply_order_license(order, str(order_id))
+                else:
+                    # Legacy records may only carry item_name/features. Respect an
+                    # explicit stored term; only truly undated legacy purchases use
+                    # the historical lifetime migration rule.
+                    if not _order_access_features(order):
+                        continue
+                    has_duration = "duration_days" in order or "duration_months" in order
+                    _apply_order_license(order, str(order_id), force_lifetime=not has_duration)
+                synced += 1
+            except Exception as exc:
+                errors.append(f"{str(order_id)[:80]}: {type(exc).__name__}")
+
+    # Ensure derived SILBER/GOLD side-rights are consistent after the repair.
+    try:
+        _sync_tour_skip_license_access(tid)
+    except Exception as exc:
+        errors.append(f"tour_skip: {type(exc).__name__}")
+
+    return {"matched_orders": matched, "synced_orders": synced, "errors": errors}
+
+
 # Zentrale Paket-Rechte: GOLD enthält alle SILBER-Rechte plus die exklusiven GOLD-Funktionen.
 SILVER_FEATURES = frozenset(PRODUCT_CATALOG["license_silver"]["features"])
 GOLD_FEATURES = frozenset(PRODUCT_CATALOG["license_gold"]["features"])
