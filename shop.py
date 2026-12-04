@@ -154,6 +154,34 @@ PRODUCT_CATALOG = {
     "bundle_ultimate": {"name": "👑 StreamDex Ultimate", "desc": "Alle kostenpflichtigen Games und Community-Systeme.", "kind": "pack", "product_type": "ultimate", "games": ["arena", "mining", "hilo", "slot", "megaslot", "fishing", "farming", "race", "steal"], "features": GAME_FEATURES_ALL + HEIST_FEATURES + PROGRESSION_FEATURES + PANEL_PLUS_FEATURES, "sort": 300},
 }
 
+# Alle bisherigen Einzelkauf-Funktionen sind ab dem V6-Release Bestandteil
+# von SILBER. GOLD enthält SILBER vollständig plus die GOLD-exklusiven Tools.
+SILVER_PACKAGE_EXTRA_FEATURES = {
+    "game.arena", "game.farming", "game.fishing", "game.hilo", "game.megaslot",
+    "game.mining", "game.race", "game.slot", "legacy.gambel", "legacy.raffel",
+    "panel.duels", "panel.lottery", "panel.savings", "panel.scratch_cards", "panel.store_plus",
+    "progress.achievements", "progress.album", "progress.daily_quests",
+    "progress.daily_rewards", "progress.levels", "progress.pets", "progress.weekly_quests",
+}
+for _license_product_id in ("license_silver", "license_gold"):
+    _license_product = PRODUCT_CATALOG[_license_product_id]
+    _license_product["features"] = sorted(
+        set(_license_product.get("features", [])) | SILVER_PACKAGE_EXTRA_FEATURES
+    )
+PRODUCT_CATALOG["license_silver"]["desc"] = (
+    "Alle bisherigen Einzelkauf-Games und Community-Funktionen sind enthalten: "
+    "Angeln, Minen, Farm, Slot, Mega Slot, Hi-Lo, Arena, Sim Racing, Community-Progression, "
+    "Quests, Erfolge, Haustiere, Sammelalbum und Zuschauer-Panel-Erweiterungen. "
+    "Zusätzlich Community-Währung, Overlays, Browserquellen, Live-Alerts, Kanalpunkte-Medien, "
+    "Mod-Basis, Zahlenraten, Social Media Rotator, Digital Printer, Credits-Design, Counter und Watchtime."
+)
+PRODUCT_CATALOG["license_gold"]["desc"] = (
+    "Alle SILBER-Funktionen plus Stempeluhr, Raid-Greeter, erweitertes Zuschauer-Panel, "
+    "Standard-Store, DBD-Wunschliste, Ultimate Level Card, temporäre VIPs, Subathon, "
+    "24-Stunden-Stream, Heist & Gefängnis sowie Wunschlisten, Turnier, Viewer Games, "
+    "Snowball Royale, Bingo, Duck Race und Kill Challenge."
+)
+
 
 def default_items(games):
     """Create the v6 catalogue. Offers remain disabled until the admin sets term prices."""
@@ -435,11 +463,17 @@ def _apply_order_license(order, order_code, force_lifetime=False):
     for index, grant in enumerate(grants):
         if not isinstance(grant, dict):
             continue
+        product_id = str(grant.get("product_id") or index)
         features = {str(k) for k in grant.get("features", []) if str(k) in FEATURE_LABELS}
+        legacy_tier = _legacy_order_license_tier(order)
+        if product_id == "license_gold" or (product_id == "legacy" and legacy_tier == "GOLD"):
+            features.update(GOLD_FEATURES)
+        elif product_id == "license_silver" or (product_id == "legacy" and legacy_tier == "SILBER"):
+            features.update(SILVER_FEATURES)
         if not features:
             continue
         months, days = _normalize_order_grant_duration(grant, force_lifetime=force_lifetime)
-        normalized.append({"product_id": str(grant.get("product_id") or index), "features": sorted(features),
+        normalized.append({"product_id": product_id, "features": sorted(features),
                            "games": [str(g) for g in grant.get("games", []) if str(g) in GAME_FEATURES],
                            "duration_months": months, "duration_days": days})
     if not normalized:
