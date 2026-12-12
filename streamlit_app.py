@@ -40,6 +40,7 @@ from privacy_security import admin_session_is_valid, safe_exception_label
 from supporter import admin_supporter_panel, partner_codes_view, supporter_login, team_chat_panel
 from theme import apply_theme, header_html
 from vacation import start_vacation_bot, vacation_panel
+from streamdex_analytics import start_streamdex_analytics_publisher
 
 
 TZ = ZoneInfo("Europe/Berlin")
@@ -211,6 +212,10 @@ def _connect_firebase():
 def init_firebase():
     """Verbindet Firebase und stellt sicher, dass der StreamDex Bot (Urlaubsmodus) im Hintergrund läuft."""
     app = _connect_firebase()
+    try:
+        start_streamdex_analytics_publisher()
+    except Exception as e:
+        print(f"StreamDex Live-Analytics konnte nicht gestartet werden ({safe_exception_label(e)})")
     try:
         start_vacation_bot(GAMES)
     except Exception as e:
