@@ -30,6 +30,7 @@ from download_tracking import render_download_redirect
 from admin_operations import render_release_center, render_security_center
 from beta_apply import admin_beta_applications, render_beta_apply
 from feedback_inbox import feedback_panel, new_count
+from public_marketplace import render_public_marketplace, render_public_plugin_detail
 from creator_profile import render_public_profile
 from events import render_public_events, render_public_event
 from lurk import lurk_panel
@@ -990,6 +991,20 @@ def main():
         st.set_page_config(page_title="StreamDex Download", page_icon="📥", layout="centered")
         init_firebase()
         render_download_redirect(str(st.query_params.get("download_track", "")))
+        return
+
+    if "plugins" in st.query_params:
+        st.set_page_config(page_title="StreamDex Plugin-Marktplatz", page_icon="🧩", layout="wide")
+        init_firebase()
+        apply_theme()
+        render_public_marketplace()
+        return
+
+    if "plugin" in st.query_params:
+        st.set_page_config(page_title="StreamDex Plugin", page_icon="🧩", layout="wide")
+        init_firebase()
+        apply_theme()
+        render_public_plugin_detail(str(st.query_params.get("plugin", "")))
         return
 
     if "profile" in st.query_params and str(st.query_params.get("profile", "")) != "1":
