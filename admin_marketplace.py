@@ -259,11 +259,25 @@ def update_plugin_metadata(pid, values, actor="Admin"):
 
 
 def unpublish_plugin(pid, actor="Admin"):
-    """Nimmt ein Plugin aus dem öffentlichen Katalog; Versionsarchive bleiben erhalten."""
-    if ID_RE.fullmatch(str(pid)):
-        db.reference(f"marketplace/index/{pid}").delete()
-        db.reference(f"marketplace/code/{pid}").delete()
-        write_admin_audit("Plugin entfernt", "Marktplatz", pid, actor)
+    """Nimmt ein Plugin aus dem Katalog und archiviert auch den zuletzt aktiven Stand."""
+    if not ID_RE.fullmatch(str(pid)):
+        return
+    index_ref = db.reference(f"marketplace/index/{pid}")
+    code_ref = db.reference(f"marketplace/code/{pid}")
+    current_meta = _dict(index_ref.get())
+    current_code = code_ref.get()
+    if current_meta and isinstance(current_code, str) and current_code:
+        db.reference(f"marketplace/releases/{pid}").push({
+            "version": str(current_meta.get("version") or "?")[:30],
+            "name": str(current_meta.get("name") or pid)[:60],
+            "meta": current_meta,
+            "code": current_code,
+            "archived_ms": int(time.time() * 1000),
+            "reason": "unpublished",
+        })
+    index_ref.delete()
+    code_ref.delete()
+    write_admin_audit("Plugin entfernt", "Marktplatz", pid, actor)
 
 
 def _when(ms):
@@ -423,10 +437,15 @@ def render_admin_marketplace(actor="Support"):
                         edit_requirements = st.text_area("Voraussetzungen", value=str(meta.get("requirements") or ""), max_chars=500, key=f"mp_e_req_{pid}")
                         edit_changelog = st.text_area("Aktuelle Versionshinweise", value=str(meta.get("changelog") or ""), max_chars=2000, key=f"mp_e_log_{pid}")
                     edit_cover = st.file_uploader("Titelbild ersetzen", type=["jpg", "jpeg", "png", "webp"], key=f"mp_e_cover_{pid}")
+                    edit_cover_url = st.text_input("Oder Titelbild-URL (HTTPS)", value=str(meta.get("cover_image") or ""), key=f"mp_e_cover_url_{pid}")
                     edit_shots = st.file_uploader("Screenshots ersetzen (bis zu 6)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key=f"mp_e_shots_{pid}")
                     if st.form_submit_button("💾 Änderungen speichern"):
                         try:
                             image_details = _upload_details(pid, edit_cover, edit_shots, meta)
+                            if edit_cover is None and _safe_image_url(edit_cover_url):
+                                image_details["cover_image"] = _safe_image_url(edit_cover_url)
+                            elif edit_cover is None and edit_cover_url.strip() and not _safe_image_url(edit_cover_url):
+                                raise ValueError("Titelbild-URL muss eine gültige HTTPS-Adresse sein.")
                             values = {
                                 **image_details, "name": edit_name, "author": edit_author,
                                 "category": edit_category, "desc": edit_desc,
