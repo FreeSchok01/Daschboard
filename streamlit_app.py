@@ -210,7 +210,19 @@ def _connect_firebase():
         except ValueError:
             st.error("Der `private_key` konnte nicht gelesen werden.")
             st.stop()
-        return firebase_admin.initialize_app(cred, {"databaseURL": st.secrets["firebase_db"]["database_url"]})
+        # Storage-Bucket aus firebase_json oder [firebase] übernehmen;
+        # separater Streamlit-Secret-Eintrag hat Vorrang.
+        bucket_name = str(
+            st.secrets.get("firebase_storage_bucket", "")
+            or info.get("storage_bucket", "")
+            or info.get("storageBucket", "")
+        ).strip().strip('"').strip("'")
+        if bucket_name.startswith("gs://"):
+            bucket_name = bucket_name[5:].split("/", 1)[0].strip()
+        firebase_options = {"databaseURL": st.secrets["firebase_db"]["database_url"]}
+        if bucket_name:
+            firebase_options["storageBucket"] = bucket_name
+        return firebase_admin.initialize_app(cred, firebase_options)
 
 
 def init_firebase():
