@@ -178,4 +178,7 @@ def test_unpublish_removes_active_plugin_but_keeps_release_archive(memory_db):
 
     assert memory_db.get("marketplace/index/weather_panel") is None
     assert memory_db.get("marketplace/code/weather_panel") is None
-    assert len(memory_db.get("marketplace/releases/weather_panel")) == 1
+    releases = memory_db.get("marketplace/releases/weather_panel")
+    assert len(releases) == 2
+    assert {item["version"] for item in releases.values()} == {"1.0.0", "1.1.0"}
+    assert any(item.get("reason") == "unpublished" for item in releases.values())
