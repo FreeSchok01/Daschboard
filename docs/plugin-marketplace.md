@@ -2,59 +2,61 @@
 
 ## Öffentliche Seiten
 
-- Plugin-Übersicht: /?plugins=1
-- Plugin-Detailseite: /?plugin=<plugin-id>
+- Plugin-Übersicht: `/?plugins=1`
+- Plugin-Detailseite: `/?plugin=<plugin-id>`
 
-Die Startseite enthält zusätzlich einen Link zum Marktplatz. Die öffentliche Oberfläche liest nur marketplace/index; der Plugin-Quelltext wird nicht für die Anzeige geladen.
+Die öffentliche Oberfläche liest nur freigegebene Plugin-Metadaten. Bei originalen SDXP1G-Paketen wird auf der Detailseite zusätzlich die unveränderte Paketdatei zum Download angeboten.
 
-## Plugins veröffentlichen
+## Originales SDXP1G-Format
 
-Im Adminbereich unter Produkte → Plugin-Marktplatz eine Plugin-Python-Datei auswählen. Die Datei muss eine statische PLUGIN_INFO-Definition mit einer eindeutigen ID sowie eine Funktion register(api) enthalten.
+Der Admin-Uploader akzeptiert die originalen StreamDex-Dateien mit der Endung `.sdxp` und dem binären Dateikopf `SDXP1G` (wie beispielsweise `raidmatch.sdxp`).
 
-Die Metadaten können im Adminbereich um Kategorie, Kurz- und Langbeschreibung, Funktionsliste, Kompatibilität, Voraussetzungen und Versionshinweise ergänzt werden. Eine neue Datei mit höherer Versionsnummer veröffentlicht ein Update. Der bisherige Code und die bisherigen Metadaten werden vor dem Ersetzen unter marketplace/releases/<id>/ archiviert.
+- Die Datei wird bytegenau und unverändert in Firebase Storage abgelegt.
+- Es wird nichts entpackt, umbenannt, entschlüsselt oder am Inhalt verändert.
+- Die Paketdatei wird mit SHA-256-Prüfsumme und Dateigröße in der Versionsmetadaten gespeichert.
+- Auf der öffentlichen Plugin-Detailseite wird ein direkter Download der Originaldatei angezeigt.
+- Plugin-ID, Versionsnummer, Anzeigename, Autor und Beschreibung werden im Adminformular gepflegt. Die Plugin-ID wird zunächst aus dem Dateinamen vorgeschlagen (z. B. `raidmatch.sdxp` → `raidmatch`).
+- Da SDXP1G hier als binäres Paket behandelt wird, kann das Dashboard den enthaltenen Code nicht automatisch anzeigen oder statisch prüfen. Nur Pakete aus vertrauenswürdiger Quelle veröffentlichen.
 
-## SDXP-Dateiformat (Version 1)
+Das Paketlimit beträgt 10 MB. Für die Speicherung muss Firebase Storage in Streamlit Secrets konfiguriert sein:
 
-Der Admin-Uploader akzeptiert Pluginpakete mit der Dateiendung .sdxp. Eine SDXP-v1-Datei ist ein ZIP-Archiv, das im Hauptverzeichnis genau diese zwei Dateien enthält:
+```toml
+firebase_storage_bucket = "DEIN-PROJEKT.firebasestorage.app"
+```
 
-- manifest.json
-- plugin.py
+Der Bucketname muss exakt dem in Firebase verwendeten Namen entsprechen. Ältere Projekte können stattdessen einen Bucket mit der Endung `.appspot.com` verwenden.
 
-Die manifest.json enthält mindestens:
+## Älteres ZIP-Python-Format
 
-    {
-      "format": "sdxp",
-      "format_version": 1,
-      "id": "mein_plugin",
-      "name": "Mein StreamDex Plugin",
-      "version": "1.0.0",
-      "entrypoint": "plugin.py"
-    }
+Für bestehende Python-Plugins wird das bisherige ZIP-Format weiterhin akzeptiert. Es enthält im Archiv-Hauptverzeichnis genau:
 
-Zusätzlich können author, description, category, long_description, features, compatibility und requirements eingetragen werden. Die Plugin-ID und Versionsnummer müssen mit PLUGIN_INFO im plugin.py übereinstimmen. Der Python-Code braucht weiterhin register(api), weil StreamDex ihn beim Laden registriert.
+- `manifest.json`
+- `plugin.py`
 
-Unter Windows: Lege manifest.json und plugin.py gemeinsam in einen Ordner, markiere beide Dateien, erstelle daraus ein ZIP-Archiv und benenne die ZIP-Datei anschließend in eine Datei mit der Endung .sdxp um. Wichtig: Die beiden Dateien müssen direkt im Archiv-Hauptverzeichnis liegen, nicht in einem zusätzlichen Unterordner.
+Die `manifest.json` enthält mindestens:
 
-Das Adminformular bietet auch eine herunterladbare SDXP-Vorlage. Das Paketlimit beträgt 10 MB, die manifest.json darf höchstens 64 KB und plugin.py höchstens 200 KB groß sein. Andere Dateien, verschachtelte Pfade und verschlüsselte ZIP-Einträge werden in SDXP v1 abgelehnt.
+```json
+{
+  "format": "sdxp",
+  "format_version": 1,
+  "id": "mein_plugin",
+  "name": "Mein StreamDex Plugin",
+  "version": "1.0.0",
+  "entrypoint": "plugin.py"
+}
+```
 
-Die SDXP-Hülle wird beim Veröffentlichen geprüft und geöffnet. Der extrahierte plugin.py-Quelltext wird weiterhin an den bestehenden marketplace/code/<id>-Pfad geliefert, damit vorhandene StreamDex-Clients nicht auf ein neues Downloadformat umgestellt werden müssen.
+Die Plugin-ID und Versionsnummer müssen mit `PLUGIN_INFO` im `plugin.py` übereinstimmen. Der Python-Code braucht weiterhin `register(api)`. Die Adminseite bietet eine ausdrücklich als Legacy gekennzeichnete ZIP-Vorlage an.
 
-## Bilder hochladen
+## Versionen und Bilder
 
-Bilddateien werden vor dem Upload auf maximal 1600 × 1200 Pixel verkleinert und als JPEG optimiert. Unterstützt werden JPG, PNG und WEBP bis 5 MB je Upload. Pro Plugin sind bis zu sechs Screenshots möglich.
+Eine neue Veröffentlichung archiviert den vorherigen Metadatensatz und die bisherige Version unter `marketplace/releases/<id>/`. Beim Austausch eines SDXP1G-Pakets bleibt der vorherige Storage-Downloadlink in der archivierten Versionsmetadaten erhalten.
 
-Für direkte Uploads muss der Firebase-Storage-Bucket als Streamlit Secret hinterlegt sein:
-
-    firebase_storage_bucket = "DEIN-PROJEKT.firebasestorage.app"
-
-Bei älteren Firebase-Projekten kann der Bucket stattdessen auf .appspot.com enden. Der Wert muss exakt dem Namen des Buckets in Firebase entsprechen. Alternativ kann im Veröffentlichungsformular eine HTTPS-Adresse für das Titelbild eingetragen werden.
-
-Die Storage-Dateien erhalten Firebase-Download-Tokens; in Realtime Database werden ausschließlich die Bild-URLs gespeichert. Alte Bilder werden bei einem Austausch nicht automatisch gelöscht, damit bereits veröffentlichte Ansichten und Versionen nicht unerwartet kaputtgehen.
+Titelbild und bis zu sechs Screenshots können getrennt hochgeladen werden. Bilddateien werden vor dem Upload optimiert; SDXP-Paketdateien dagegen nicht verändert.
 
 ## Datenstruktur
 
-- marketplace/index/<id>: öffentliche Plugin-Metadaten
-- marketplace/code/<id>: aktuell veröffentlichter Plugin-Code (bestehender Client-Pfad)
-- marketplace/releases/<id>/<push-key>: archivierter Code und Metadaten vorheriger Versionen
-
-Das Entfernen eines Plugins nimmt nur den aktuellen Eintrag aus dem öffentlichen Katalog und entfernt den aktiven Code. Das Versionsarchiv bleibt für die Administration erhalten.
+- `marketplace/index/<id>`: öffentliche Plugin-Metadaten und aktueller SDXP1G-Downloadlink
+- `marketplace/code/<id>`: bisheriger Python-Quelltext-Endpunkt für kompatible ältere Plugins
+- `marketplace/releases/<id>/<push-key>`: archivierte Metadaten und bisherige Versionen
+- Firebase Storage `marketplace/packages/<id>/`: originale SDXP1G-Dateien
