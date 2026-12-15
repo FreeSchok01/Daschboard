@@ -1702,6 +1702,9 @@ def _render_landing():
 
     from public_products import render_public_product_portfolio
     render_public_product_portfolio()
+    st.markdown("### 🧩 StreamDex Plugin-Marktplatz")
+    st.caption("Entdecke zusätzliche Erweiterungen mit Screenshots, Funktionsbeschreibungen und Versionsinformationen.")
+    st.link_button("Plugin-Marktplatz entdecken", "/?plugins=1", type="primary")
     _render_public_live_streamers()
 
     st.markdown(
