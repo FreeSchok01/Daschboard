@@ -7,7 +7,9 @@ Bilder liegen in Firebase Storage; in der Datenbank bleiben nur öffentliche Dow
 import ast
 import hashlib
 import io
+import json
 import re
+import zipfile
 import time
 import uuid
 from datetime import datetime
@@ -22,6 +24,8 @@ from admin_audit import write_admin_audit
 TZ = ZoneInfo("Europe/Berlin")
 ID_RE = re.compile(r"^[a-z0-9_]{3,40}$")
 MAX_BYTES = 200_000
+MAX_SDXP_BYTES = 10 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_SCREENSHOTS = 6
 RESERVED_IDS = {
@@ -105,6 +109,98 @@ def validate_plugin_code(code):
     elif info["id"] in RESERVED_IDS:
         errors.append(f"Die ID {info['id']} ist in der App fest eingebaut.")
     return info if isinstance(info, dict) else {}, errors
+
+
+def read_sdxp_package(upload):
+    """Liest ein SDXP-v1-Paket (ZIP mit manifest.json und plugin.py) sicher ein."""
+    if upload is None:
+        raise ValueError("Keine SDXP-Datei ausgewählt.")
+    raw = upload.getvalue()
+    if not raw or len(raw) > MAX_SDXP_BYTES:
+        raise ValueError("Eine SDXP-Datei darf maximal 10 MB groß sein.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw), "r")
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ValueError("Die Datei ist kein gültiges SDXP-Paket. SDXP v1 verwendet ein ZIP-Archiv.") from exc
+
+    with archive:
+        members = archive.infolist()
+        names = [item.filename for item in members]
+        if len(members) != 2 or set(names) != {"manifest.json", "plugin.py"}:
+            raise ValueError("SDXP v1 muss genau manifest.json und plugin.py im Hauptverzeichnis enthalten.")
+        for item in members:
+            if item.is_dir() or item.flag_bits & 0x1:
+                raise ValueError("Ordner und verschlüsselte Dateien sind in SDXP v1 nicht erlaubt.")
+            if item.filename.startswith(("/", "\\")) or ".." in item.filename.split("/"):
+                raise ValueError("Das Paket enthält einen ungültigen Dateipfad.")
+            mode = (item.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError("Symbolische Links sind in SDXP-Paketen nicht erlaubt.")
+            limit = MAX_MANIFEST_BYTES if item.filename == "manifest.json" else MAX_BYTES
+            if item.file_size < 1 or item.file_size > limit:
+                raise ValueError(f"{item.filename} ist leer oder überschreitet das erlaubte Größenlimit.")
+            if item.compress_size and item.file_size / item.compress_size > 200:
+                raise ValueError("Das Paket enthält eine unzulässig stark komprimierte Datei.")
+        try:
+            manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+            code = archive.read("plugin.py").decode("utf-8")
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+            raise ValueError("manifest.json oder plugin.py ist nicht lesbar (UTF-8 erforderlich).") from exc
+
+    if not isinstance(manifest, dict):
+        raise ValueError("manifest.json muss ein JSON-Objekt enthalten.")
+    if str(manifest.get("format", "")).lower() != "sdxp":
+        raise ValueError("Das Manifest muss format: sdxp enthalten.")
+    if manifest.get("format_version") != 1:
+        raise ValueError("Diese SDXP-Datei verwendet eine nicht unterstützte Paketversion. Unterstützt wird SDXP v1.")
+    if manifest.get("entrypoint") != "plugin.py":
+        raise ValueError("Der SDXP-Einstiegspunkt muss plugin.py sein.")
+
+    info, errors = validate_plugin_code(code)
+    if errors:
+        raise ValueError("Plugin-Code ungültig: " + " ".join(errors))
+    manifest_id = str(manifest.get("id") or "")
+    manifest_version = str(manifest.get("version") or "")
+    if manifest_id != str(info.get("id") or ""):
+        raise ValueError("Die Plugin-ID im Manifest stimmt nicht mit PLUGIN_INFO im plugin.py überein.")
+    if manifest_version != str(info.get("version") or ""):
+        raise ValueError("Die Version im Manifest stimmt nicht mit PLUGIN_INFO im plugin.py überein.")
+    return code, info, manifest
+
+
+def build_sdxp_template():
+    """Erstellt ein kleines, direkt bearbeitbares SDXP-v1-Beispielpaket."""
+    manifest = {
+        "format": "sdxp",
+        "format_version": 1,
+        "id": "mein_plugin",
+        "name": "Mein StreamDex Plugin",
+        "version": "1.0.0",
+        "author": "Dein Name",
+        "description": "Kurze Beschreibung deines Plugins.",
+        "category": "Sonstiges",
+        "long_description": "Beschreibe hier ausführlich, was dein Plugin macht.",
+        "features": ["Erste Funktion", "Zweite Funktion"],
+        "compatibility": "StreamDex",
+        "requirements": "",
+        "entrypoint": "plugin.py",
+    }
+    code = (
+        "PLUGIN_INFO = {\n"
+        "    'id': 'mein_plugin',\n"
+        "    'name': 'Mein StreamDex Plugin',\n"
+        "    'version': '1.0.0',\n"
+        "    'description': 'Kurze Beschreibung deines Plugins.'\n"
+        "}\n\n"
+        "def register(api):\n"
+        "    # Hier dein Plugin bei StreamDex registrieren.\n"
+        "    return None\n"
+    )
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        archive.writestr("plugin.py", code)
+    return output.getvalue()
 
 
 def _storage_bucket_name():
@@ -329,16 +425,24 @@ def render_admin_marketplace(actor="Support"):
         )
 
     published = _dict(db.reference("marketplace/index").get())
-    st.markdown("### ⬆️ Plugin veröffentlichen oder aktualisieren")
-    uploaded = st.file_uploader("Plugin-Datei (.py)", type=["py"], key="mp_file")
+    st.markdown("### ⬆️ SDXP-Plugin veröffentlichen oder aktualisieren")
+    st.caption("Lade ein StreamDex-Pluginpaket (.sdxp) hoch. Das Paket enthält manifest.json und plugin.py.")
+    st.download_button(
+        "📦 SDXP-Vorlage herunterladen",
+        data=build_sdxp_template(),
+        file_name="streamdex-plugin-vorlage.sdxp",
+        mime="application/zip",
+        key="mp_sdxp_template",
+    )
+    uploaded = st.file_uploader("StreamDex Pluginpaket (.sdxp)", type=["sdxp"], key="mp_file")
     if uploaded is not None:
         try:
-            code = uploaded.getvalue().decode("utf-8")
-        except UnicodeDecodeError:
-            code = ""
-            st.error("Die Datei ist nicht UTF-8-kodiert.")
+            code, info, manifest = read_sdxp_package(uploaded)
+        except ValueError as exc:
+            code, info, manifest = "", {}, {}
+            st.error(f"SDXP-Paket ungültig: {exc}")
         if code:
-            info, errors = validate_plugin_code(code)
+            errors = []
             for error in errors:
                 st.error(error)
             findings = risky_findings(code)
@@ -354,15 +458,15 @@ def render_admin_marketplace(actor="Support"):
                 )
                 c1, c2 = st.columns(2)
                 with c1:
-                    name = st.text_input("Anzeigename", value=str(old.get("name") or info.get("name") or pid), key="mp_name")
-                    author = st.text_input("Autor", value=str(old.get("author") or "StreamDex"), key="mp_author", max_chars=40)
-                    category = st.selectbox("Kategorie", CATEGORIES, index=_category_index(str(old.get("category") or "Sonstiges")), key="mp_category")
-                    short_desc = st.text_input("Kurzbeschreibung", value=str(old.get("desc") or info.get("description") or ""), key="mp_desc", max_chars=300)
-                    compatibility = st.text_input("Kompatibilität", value=str(old.get("compatibility") or "StreamDex"), key="mp_compatibility", max_chars=200)
+                    name = st.text_input("Anzeigename", value=str(old.get("name") or manifest.get("name") or info.get("name") or pid), key="mp_name")
+                    author = st.text_input("Autor", value=str(old.get("author") or manifest.get("author") or "StreamDex"), key="mp_author", max_chars=40)
+                    category = st.selectbox("Kategorie", CATEGORIES, index=_category_index(str(old.get("category") or manifest.get("category") or "Sonstiges")), key="mp_category")
+                    short_desc = st.text_input("Kurzbeschreibung", value=str(old.get("desc") or manifest.get("description") or info.get("description") or ""), key="mp_desc", max_chars=300)
+                    compatibility = st.text_input("Kompatibilität", value=str(old.get("compatibility") or manifest.get("compatibility") or "StreamDex"), key="mp_compatibility", max_chars=200)
                 with c2:
-                    long_desc = st.text_area("Ausführliche Beschreibung", value=str(old.get("long_description") or old.get("desc") or ""), key="mp_long_desc", height=130, max_chars=5000)
-                    features = st.text_area("Funktionen (eine pro Zeile)", value="\n".join(_text_list(old.get("features"))), key="mp_features", height=100)
-                    requirements = st.text_area("Voraussetzungen / Hinweise", value=str(old.get("requirements") or ""), key="mp_requirements", height=70, max_chars=500)
+                    long_desc = st.text_area("Ausführliche Beschreibung", value=str(old.get("long_description") or manifest.get("long_description") or old.get("desc") or manifest.get("description") or ""), key="mp_long_desc", height=130, max_chars=5000)
+                    features = st.text_area("Funktionen (eine pro Zeile)", value="\n".join(_text_list(old.get("features") or manifest.get("features"))), key="mp_features", height=100)
+                    requirements = st.text_area("Voraussetzungen / Hinweise", value=str(old.get("requirements") or manifest.get("requirements") or ""), key="mp_requirements", height=70, max_chars=500)
                 changelog = st.text_area("Änderungen dieser Version", value="", key="mp_changelog", placeholder="Neu: ...\nVerbessert: ...\nBehoben: ...", max_chars=2000)
                 cover_file = st.file_uploader("Titelbild hochladen (JPG, PNG oder WEBP · max. 5 MB)", type=["jpg", "jpeg", "png", "webp"], key="mp_cover")
                 screenshot_files = st.file_uploader("Screenshots / weitere Bilder (bis zu 6)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key="mp_screenshots")
