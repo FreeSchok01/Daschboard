@@ -121,6 +121,68 @@ def test_sdxp_package_reads_manifest_and_plugin_source():
     assert manifest["compatibility"] == "StreamDex 6"
 
 
+class FakeUpload:
+    def __init__(self, data, name="raidmatch.sdxp"):
+        self._data = data
+        self.name = name
+
+    def getvalue(self):
+        return self._data
+
+
+def test_sdxp1g_binary_package_is_recognized_and_preserved():
+    raw = b"SDXP1G" + bytes(range(256)) * 8
+    package = admin_marketplace.read_sdxp1g_package(FakeUpload(raw))
+
+    assert package["data"] == raw
+    assert package["filename"] == "raidmatch.sdxp"
+    assert package["suggested_id"] == "raidmatch"
+    assert package["size"] == len(raw)
+    assert package["sha256"] == __import__("hashlib").sha256(raw).hexdigest()
+
+
+def test_sdxp1g_binary_package_rejects_unknown_header():
+    with pytest.raises(ValueError, match="SDXP1G-Dateikopf"):
+        admin_marketplace.read_sdxp1g_package(FakeUpload(b"NOTSDXP" + b"x" * 40))
+
+
+def test_publish_sdxp1g_archives_previous_package_and_keeps_original_download(monkeypatch, memory_db):
+    def fake_store(upload, plugin_id, version):
+        raw = upload.getvalue()
+        return {
+            "package_url": f"https://firebasestorage.googleapis.com/v0/b/demo/o/{plugin_id}-{version}.sdxp?alt=media&token=x",
+            "package_name": f"{plugin_id}-{version}.sdxp",
+            "package_sha256": __import__("hashlib").sha256(raw).hexdigest(),
+            "package_size": len(raw),
+            "package_format": "SDXP1G",
+        }
+
+    monkeypatch.setattr(admin_marketplace, "upload_plugin_package", fake_store)
+    first = FakeUpload(b"SDXP1G" + b"first")
+    second = FakeUpload(b"SDXP1G" + b"second")
+
+    admin_marketplace.publish_sdxp_binary(
+        first, "raidmatch", "1.0.0", "FreeSchok", "RaidMatch Plugin",
+        details={"name": "RaidMatch", "category": "Community", "features": ["Raids"]},
+    )
+    admin_marketplace.publish_sdxp_binary(
+        second, "raidmatch", "1.1.0", "FreeSchok", "RaidMatch Plugin",
+        details={"name": "RaidMatch", "category": "Community", "features": ["Raids", "Teams"]},
+    )
+
+    current = memory_db.get("marketplace/index/raidmatch")
+    assert current["version"] == "1.1.0"
+    assert current["plugin_format"] == "SDXP1G"
+    assert current["package_format"] == "SDXP1G"
+    assert current["package_url"].endswith("raidmatch-1.1.0.sdxp?alt=media&token=x")
+    assert memory_db.get("marketplace/code/raidmatch") is None
+    archived = memory_db.get("marketplace/releases/raidmatch")
+    assert len(archived) == 1
+    old_release = next(iter(archived.values()))
+    assert old_release["version"] == "1.0.0"
+    assert old_release["meta"]["package_url"].endswith("raidmatch-1.0.0.sdxp?alt=media&token=x")
+
+
 def test_sdxp_package_rejects_mismatched_identity_or_version():
     with pytest.raises(ValueError, match="Plugin-ID"):
         admin_marketplace.read_sdxp_package(
