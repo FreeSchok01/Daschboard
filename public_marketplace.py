@@ -22,9 +22,17 @@ def _safe_image_url(value):
 
 
 def _safe_package_url(value):
+    """Erlaubt bisherige Firebase-Downloads und öffentliche GitHub-Release-Assets."""
     value = str(value or "").strip()
     parsed = urlparse(value)
-    if parsed.scheme == "https" and parsed.netloc.lower() == "firebasestorage.googleapis.com" and parsed.path.startswith("/v0/b/"):
+    if parsed.scheme != "https":
+        return ""
+    host = parsed.netloc.lower()
+    if host == "firebasestorage.googleapis.com" and parsed.path.startswith("/v0/b/"):
+        return value
+    if host == "github.com" and re.match(
+        r"^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+$", parsed.path
+    ):
         return value
     return ""
 
