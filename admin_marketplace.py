@@ -11,7 +11,6 @@ import json
 import re
 import zipfile
 import time
-import uuid
 from datetime import datetime
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
@@ -298,7 +297,6 @@ def _github_api_request(method, url, expected=(200,), **kwargs):
 
 def _ensure_github_release(tag, title, body):
     """Findet oder erstellt ein GitHub-Release für Marketplace-Dateien."""
-    _, repository = _github_storage_config()
     encoded_tag = quote(str(tag), safe="")
     lookup = _github_api_request(
         "GET", f"releases/tags/{encoded_tag}", expected=(200, 404)
@@ -326,7 +324,6 @@ def _upload_github_release_asset(payload, tag, filename, content_type, title, bo
     """Lädt ein Asset in ein öffentliches GitHub-Release und gibt dessen Download-URL zurück."""
     if not isinstance(payload, (bytes, bytearray)) or not payload:
         raise ValueError("Die hochzuladende Datei ist leer.")
-    _, repository = _github_storage_config()
     release = _ensure_github_release(tag, title, body)
     for asset in release.get("assets", []):
         if (
