@@ -384,3 +384,66 @@ def test_public_marketplace_accepts_github_release_asset_urls():
     assert public_marketplace._safe_package_url(valid) == valid
     assert public_marketplace._safe_package_url(invalid) == ""
     assert public_marketplace._safe_package_url("http://github.com/a/b/releases/download/x/y.sdxp") == ""
+
+
+
+def test_github_403_reports_real_github_message_and_required_permissions(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        admin_marketplace,
+        "_github_storage_config",
+        lambda: ("fake-token-not-used", "FreeSchok01/Daschboard"),
+    )
+    response = SimpleNamespace(
+        status_code=403,
+        reason_phrase="Forbidden",
+        headers={
+            "X-Accepted-GitHub-Permissions": "contents=write",
+            "X-RateLimit-Remaining": "4999",
+        },
+        json=lambda: {
+            "message": "Resource not accessible by personal access token",
+            "documentation_url": "https://docs.github.com/rest/releases/releases",
+        },
+    )
+    monkeypatch.setattr(admin_marketplace.httpx, "request", lambda *args, **kwargs: response)
+
+    with pytest.raises(RuntimeError) as error:
+        admin_marketplace._github_api_request(
+            "POST", "https://api.github.com/repos/FreeSchok01/Daschboard/releases",
+            expected=(201,), json={"tag_name": "test"},
+        )
+
+    message = str(error.value)
+    assert "HTTP 403" in message
+    assert "Resource not accessible by personal access token" in message or "diesen Repository-Endpunkt" in message
+    assert "contents=write" in message
+    assert "POST /repos/FreeSchok01/Daschboard/releases" in message
+    assert "fake-token-not-used" not in message
+
+
+def test_github_403_distinguishes_rate_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        admin_marketplace,
+        "_github_storage_config",
+        lambda: ("fake-token-not-used", "FreeSchok01/Daschboard"),
+    )
+    response = SimpleNamespace(
+        status_code=403,
+        reason_phrase="Forbidden",
+        headers={
+            "X-RateLimit-Remaining": "0",
+            "Retry-After": "30",
+        },
+        json=lambda: {"message": "API rate limit exceeded"},
+    )
+    monkeypatch.setattr(admin_marketplace.httpx, "request", lambda *args, **kwargs: response)
+
+    with pytest.raises(RuntimeError, match="API rate limit exceeded"):
+        admin_marketplace._github_api_request(
+            "POST", "https://api.github.com/repos/FreeSchok01/Daschboard/releases",
+            expected=(201,), json={"tag_name": "test"},
+        )

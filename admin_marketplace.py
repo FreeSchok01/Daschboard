@@ -257,7 +257,7 @@ def _github_storage_config():
 
 
 def _github_api_request(method, url, expected=(200,), **kwargs):
-    """Führt einen authentifizierten GitHub-API-Aufruf aus, ohne das Token offenzulegen."""
+    """Führt einen authentifizierten GitHub-API-Aufruf aus und liefert sichere Diagnosen."""
     token, repository = _github_storage_config()
     if not token:
         raise RuntimeError(
@@ -278,22 +278,60 @@ def _github_api_request(method, url, expected=(200,), **kwargs):
         response = httpx.request(method, url, headers=headers, timeout=60, **kwargs)
     except httpx.HTTPError as exc:
         raise RuntimeError("GitHub-Dateispeicher ist momentan nicht erreichbar.") from exc
+
     if response.status_code not in expected:
-        detail = ""
+        message = ""
+        documentation_url = ""
         try:
-            detail = str(response.json().get("message") or "")
+            payload = response.json()
+            if isinstance(payload, dict):
+                message = str(payload.get("message") or "").strip()
+                documentation_url = str(payload.get("documentation_url") or "").strip()
         except (ValueError, AttributeError):
-            detail = ""
-        if response.status_code in (401, 403):
-            detail = "Token ungültig oder ohne ausreichende Repository-Berechtigung."
+            pass
+
+        # Nur den Endpunktpfad anzeigen, niemals Auth-Header oder Token.
+        parsed_url = urlparse(url)
+        endpoint = parsed_url.path or "/"
+        accepted_permissions = str(
+            response.headers.get("X-Accepted-GitHub-Permissions")
+            or response.headers.get("X-Accepted-OAuth-Scopes")
+            or ""
+        ).strip()
+        rate_remaining = str(response.headers.get("X-RateLimit-Remaining") or "").strip()
+        retry_after = str(response.headers.get("Retry-After") or "").strip()
+
+        if response.status_code == 401:
+            detail = message or "GitHub hat das Token nicht akzeptiert. Prüfe, ob es abgelaufen oder widerrufen wurde."
+        elif response.status_code == 403:
+            if rate_remaining == "0" or "rate limit" in message.casefold():
+                detail = message or "GitHub hat das API-Ratelimit erreicht."
+                if retry_after:
+                    detail += f" Retry-After: {retry_after} Sekunden."
+            elif "resource not accessible by personal access token" in message.casefold():
+                detail = (
+                    "Das Token ist gültig, darf diesen Repository-Endpunkt aber nicht beschreiben. "
+                    "Prüfe Repository-Zugriff und Contents: Read and write."
+                )
+            elif "must have push access" in message.casefold():
+                detail = "Das GitHub-Konto hinter dem Token hat keinen Schreibzugriff auf das Ziel-Repository."
+            else:
+                detail = message or "GitHub hat den Zugriff verweigert."
         elif response.status_code == 404:
-            detail = detail or "Repository oder Release nicht gefunden."
+            detail = message or "Repository oder Release nicht gefunden."
+        else:
+            detail = message or response.reason_phrase or "Unbekannter GitHub-API-Fehler."
+
+        if accepted_permissions:
+            detail += f" Von GitHub akzeptierte/benötigte Berechtigungen: {accepted_permissions}."
+        if documentation_url.startswith("https://docs.github.com/"):
+            detail += f" Dokumentation: {documentation_url}"
+
         raise RuntimeError(
-            f"GitHub-Dateispeicher meldet HTTP {response.status_code}"
-            + (f": {detail[:240]}" if detail else ".")
+            f"GitHub-Dateispeicher meldet HTTP {response.status_code} "
+            f"bei {str(method).upper()} {endpoint}: {detail[:700]}"
         )
     return response
-
 
 def _ensure_github_release(tag, title, body):
     """Findet oder erstellt ein GitHub-Release für Marketplace-Dateien."""
