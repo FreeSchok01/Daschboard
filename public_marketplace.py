@@ -21,6 +21,14 @@ def _safe_image_url(value):
     return value if parsed.scheme == "https" and parsed.netloc else ""
 
 
+def _safe_package_url(value):
+    value = str(value or "").strip()
+    parsed = urlparse(value)
+    if parsed.scheme == "https" and parsed.netloc.lower() == "firebasestorage.googleapis.com" and parsed.path.startswith("/v0/b/"):
+        return value
+    return ""
+
+
 def _when(ms):
     try:
         return datetime.fromtimestamp(int(ms) / 1000, TZ).strftime("%d.%m.%Y")
@@ -48,6 +56,13 @@ def load_public_plugins():
         meta["desc"] = str(meta.get("desc") or "")[:300]
         meta["long_description"] = str(meta.get("long_description") or meta["desc"])[:5000]
         meta["cover_image"] = _safe_image_url(meta.get("cover_image"))
+        meta["package_url"] = _safe_package_url(meta.get("package_url"))
+        meta["package_name"] = str(meta.get("package_name") or f"{plugin_id}.sdxp")[:120]
+        meta["package_format"] = str(meta.get("package_format") or "")[:30]
+        try:
+            meta["package_size"] = max(0, int(meta.get("package_size") or 0))
+        except (TypeError, ValueError):
+            meta["package_size"] = 0
         shots = meta.get("screenshots") if isinstance(meta.get("screenshots"), list) else []
         meta["screenshots"] = [url for url in map(_safe_image_url, shots) if url][:6]
         features = meta.get("features") if isinstance(meta.get("features"), list) else []
@@ -151,6 +166,18 @@ def render_public_plugin_detail(plugin_id):
         st.markdown(f"**Kompatibilität:** {str(meta.get('compatibility') or 'StreamDex')}")
         st.markdown(f"**Veröffentlicht:** {_when(meta.get('published_ms'))}")
         st.markdown(f"**Plugin-ID:** {plugin_id}")
+        package_url = _safe_package_url(meta.get("package_url"))
+        if package_url:
+            st.link_button(
+                "📦 SDXP-Paket herunterladen",
+                package_url,
+                use_container_width=True,
+            )
+            package_size = int(meta.get("package_size") or meta.get("size") or 0)
+            st.caption(
+                f"{str(meta.get('package_name') or f'{plugin_id}.sdxp')} · "
+                f"{package_size / 1024:.1f} KB · {str(meta.get('package_format') or 'SDXP')}"
+            )
         requirements = str(meta.get("requirements") or "").strip()
         if requirements:
             st.markdown("**Voraussetzungen / Hinweise**")
