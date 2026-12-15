@@ -568,15 +568,22 @@ def render_admin_marketplace(actor="Support"):
 
     published = _dict(db.reference("marketplace/index").get())
     st.markdown("### ⬆️ SDXP-Plugin veröffentlichen oder aktualisieren")
-    st.caption("Lade ein StreamDex-Pluginpaket (.sdxp) hoch. Das Paket enthält manifest.json und plugin.py.")
+    st.caption(
+        "Originale SDXP1G-Dateien (.sdxp) werden unverändert übernommen. "
+        "Das ältere ZIP-Format für Python-Quelltext bleibt ebenfalls verfügbar."
+    )
     st.download_button(
-        "📦 SDXP-Vorlage herunterladen",
+        "📦 Legacy-ZIP-Vorlage für Python-Plugins herunterladen",
         data=build_sdxp_template(),
-        file_name="streamdex-plugin-vorlage.sdxp",
+        file_name="streamdex-python-plugin-legacy.zip",
         mime="application/zip",
         key="mp_sdxp_template",
     )
-    uploaded = st.file_uploader("StreamDex Pluginpaket (.sdxp)", type=["sdxp"], key="mp_file")
+    uploaded = st.file_uploader(
+        "StreamDex Pluginpaket (.sdxp oder Legacy .zip)",
+        type=["sdxp", "zip"],
+        key="mp_file",
+    )
     if uploaded is not None:
         try:
             raw_package = uploaded.getvalue()
