@@ -25,6 +25,7 @@ TZ = ZoneInfo("Europe/Berlin")
 ID_RE = re.compile(r"^[a-z0-9_]{3,40}$")
 MAX_BYTES = 200_000
 MAX_SDXP_BYTES = 10 * 1024 * 1024
+SDXP1G_MAGIC = b"SDXP1G"
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_SCREENSHOTS = 6
@@ -168,6 +169,36 @@ def read_sdxp_package(upload):
     return code, info, manifest
 
 
+def read_sdxp1g_package(upload):
+    """Erkennt ein binäres SDXP1G-Paket und gibt es unverändert zurück."""
+    if upload is None:
+        raise ValueError("Keine SDXP-Datei ausgewählt.")
+    raw = upload.getvalue()
+    if not raw or len(raw) > MAX_SDXP_BYTES:
+        raise ValueError("Eine SDXP-Datei darf maximal 10 MB groß sein.")
+    if not raw.startswith(SDXP1G_MAGIC):
+        raise ValueError("Das Paket besitzt nicht den erwarteten SDXP1G-Dateikopf.")
+    original_name = str(getattr(upload, "name", "plugin.sdxp") or "plugin.sdxp")
+    filename = original_name.replace("\\", "/").rsplit("/", 1)[-1]
+    stem = filename.rsplit(".", 1)[0]
+    suggested_id = re.sub(r"[^a-z0-9_]", "", stem.casefold())
+    if not ID_RE.fullmatch(suggested_id) or suggested_id in RESERVED_IDS:
+        suggested_id = ""
+    return {
+        "data": raw,
+        "filename": filename[:120],
+        "suggested_id": suggested_id,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size": len(raw),
+    }
+
+
+def _sdxp_display_name(filename):
+    stem = str(filename or "StreamDex Plugin").replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    stem = re.sub(r"[_-]+", " ", stem).strip()
+    return stem.title()[:60] or "StreamDex Plugin"
+
+
 def build_sdxp_template():
     """Erstellt ein kleines, direkt bearbeitbares SDXP-v1-Beispielpaket."""
     manifest = {
@@ -264,6 +295,52 @@ def upload_plugin_image(upload, plugin_id, kind="image"):
     )
 
 
+def upload_plugin_package(upload, plugin_id, version):
+    """Speichert ein SDXP1G-Paket bytegenau in Firebase Storage."""
+    package = read_sdxp1g_package(upload)
+    if not ID_RE.fullmatch(str(plugin_id)) or str(plugin_id) in RESERVED_IDS:
+        raise ValueError("Ungültige Plugin-ID.")
+    version = str(version or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,29}", version):
+        raise ValueError("Ungültige Versionsnummer. Erlaubt sind Buchstaben, Zahlen, Punkt, Unterstrich, + und -.")
+    bucket_name = _storage_bucket_name()
+    if not bucket_name:
+        raise RuntimeError(
+            "Firebase Storage ist noch nicht konfiguriert. Ergänze in Streamlit Secrets "
+            "firebase_storage_bucket = dein-projekt.firebasestorage.app."
+        )
+    safe_version = re.sub(r"[^A-Za-z0-9._+-]", "_", version)[:30]
+    safe_filename = re.sub(r"[^A-Za-z0-9._-]", "_", package["filename"])[:100]
+    if not safe_filename.lower().endswith(".sdxp"):
+        safe_filename = f"{plugin_id}-{safe_version}.sdxp"
+    object_name = (
+        f"marketplace/packages/{plugin_id}/"
+        f"{plugin_id}-{safe_version}-{uuid.uuid4().hex[:10]}.sdxp"
+    )
+    token = str(uuid.uuid4())
+    blob = storage.bucket(bucket_name).blob(object_name)
+    blob.upload_from_string(package["data"], content_type="application/vnd.streamdex.sdxp")
+    blob.metadata = {
+        "firebaseStorageDownloadTokens": token,
+        "sha256": package["sha256"],
+        "sdxpFormat": "SDXP1G",
+    }
+    blob.content_disposition = f'attachment; filename="{safe_filename}"'
+    blob.cache_control = "public,max-age=31536000,immutable"
+    blob.patch()
+    url = (
+        f"https://firebasestorage.googleapis.com/v0/b/{quote(bucket_name, safe='')}"
+        f"/o/{quote(object_name, safe='')}?alt=media&token={token}"
+    )
+    return {
+        "package_url": url,
+        "package_name": safe_filename,
+        "package_sha256": package["sha256"],
+        "package_size": package["size"],
+        "package_format": "SDXP1G",
+    }
+
+
 def publish_plugin(code, author, desc="", actor="Admin", details=None):
     """Veröffentlicht den aktuellen Code und archiviert den vorherigen Stand."""
     info, errors = validate_plugin_code(code)
@@ -275,18 +352,20 @@ def publish_plugin(code, author, desc="", actor="Admin", details=None):
     old_meta = _dict(index_ref.get())
     old_code = code_ref.get()
 
-    if old_meta and isinstance(old_code, str) and old_code:
+    if old_meta and (isinstance(old_code, str) and old_code or old_meta.get("package_url")):
         db.reference(f"marketplace/releases/{pid}").push({
             "version": str(old_meta.get("version") or "?")[:30],
             "name": str(old_meta.get("name") or pid)[:60],
             "meta": old_meta,
-            "code": old_code,
+            "code": old_code if isinstance(old_code, str) and old_code else None,
             "archived_ms": int(time.time() * 1000),
         })
 
     details = _dict(details)
     now_ms = int(time.time() * 1000)
     meta = dict(old_meta)
+    for package_field in ("package_url", "package_name", "package_sha256", "package_size", "package_format", "plugin_format"):
+        meta.pop(package_field, None)
     meta.update({
         "name": str(details.get("name") or info.get("name") or pid).strip()[:60],
         "author": str(author or "StreamDex").strip()[:40],
@@ -318,6 +397,69 @@ def publish_plugin(code, author, desc="", actor="Admin", details=None):
     code_ref.set(code)
     index_ref.set(meta)
     write_admin_audit("Plugin veröffentlicht", "Marktplatz", f"{pid} v{meta['version']}", actor)
+    return pid
+
+
+def publish_sdxp_binary(upload, pid, version, author, desc="", actor="Admin", details=None):
+    """Veröffentlicht eine originale SDXP1G-Datei, ohne sie zu entschlüsseln oder umzuschreiben."""
+    pid = str(pid or "").strip().lower()
+    if not ID_RE.fullmatch(pid) or pid in RESERVED_IDS:
+        raise ValueError("Ungültige oder reservierte Plugin-ID.")
+    version = str(version or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,29}", version):
+        raise ValueError("Ungültige Versionsnummer.")
+    package_details = upload_plugin_package(upload, pid, version)
+    index_ref = db.reference(f"marketplace/index/{pid}")
+    code_ref = db.reference(f"marketplace/code/{pid}")
+    old_meta = _dict(index_ref.get())
+    old_code = code_ref.get()
+    now_ms = int(time.time() * 1000)
+
+    if old_meta and (isinstance(old_code, str) and old_code or old_meta.get("package_url")):
+        db.reference(f"marketplace/releases/{pid}").push({
+            "version": str(old_meta.get("version") or "?")[:30],
+            "name": str(old_meta.get("name") or pid)[:60],
+            "meta": old_meta,
+            "code": old_code if isinstance(old_code, str) and old_code else None,
+            "archived_ms": now_ms,
+        })
+
+    details = _dict(details)
+    meta = dict(old_meta)
+    meta.update({
+        **package_details,
+        "name": str(details.get("name") or pid).strip()[:60],
+        "author": str(author or "StreamDex").strip()[:40],
+        "version": version,
+        "desc": str(desc or "").strip()[:300],
+        "sha256": package_details["package_sha256"],
+        "size": package_details["package_size"],
+        "time": int(time.time()),
+        "published_by": str(actor)[:60],
+        "published_ms": now_ms,
+        "updated_ms": now_ms,
+        "plugin_format": "SDXP1G",
+    })
+    for field in ("category", "long_description", "features", "compatibility", "requirements",
+                  "changelog", "cover_image", "screenshots"):
+        if field in details:
+            meta[field] = details[field]
+    meta["category"] = str(meta.get("category") or "Sonstiges")[:40]
+    meta["features"] = _text_list(meta.get("features"))
+    meta["screenshots"] = [
+        url for url in (meta.get("screenshots") if isinstance(meta.get("screenshots"), list) else [])
+        if _safe_image_url(url)
+    ][:MAX_SCREENSHOTS]
+    meta["cover_image"] = _safe_image_url(meta.get("cover_image"))
+    meta["long_description"] = str(meta.get("long_description") or meta.get("desc") or "")[:5000]
+    meta["compatibility"] = str(meta.get("compatibility") or "StreamDex")[:200]
+    meta["requirements"] = str(meta.get("requirements") or "")[:500]
+    meta["changelog"] = str(meta.get("changelog") or "")[:2000]
+
+    # Alte Klartext-Quelle nicht als aktuelle Version ausliefern.
+    code_ref.delete()
+    index_ref.set(meta)
+    write_admin_audit("SDXP1G-Plugin veröffentlicht", "Marktplatz", f"{pid} v{version}", actor)
     return pid
 
 
@@ -362,12 +504,12 @@ def unpublish_plugin(pid, actor="Admin"):
     code_ref = db.reference(f"marketplace/code/{pid}")
     current_meta = _dict(index_ref.get())
     current_code = code_ref.get()
-    if current_meta and isinstance(current_code, str) and current_code:
+    if current_meta and (isinstance(current_code, str) and current_code or current_meta.get("package_url")):
         db.reference(f"marketplace/releases/{pid}").push({
             "version": str(current_meta.get("version") or "?")[:30],
             "name": str(current_meta.get("name") or pid)[:60],
             "meta": current_meta,
-            "code": current_code,
+            "code": current_code if isinstance(current_code, str) and current_code else None,
             "archived_ms": int(time.time() * 1000),
             "reason": "unpublished",
         })
@@ -426,79 +568,171 @@ def render_admin_marketplace(actor="Support"):
 
     published = _dict(db.reference("marketplace/index").get())
     st.markdown("### ⬆️ SDXP-Plugin veröffentlichen oder aktualisieren")
-    st.caption("Lade ein StreamDex-Pluginpaket (.sdxp) hoch. Das Paket enthält manifest.json und plugin.py.")
+    st.caption(
+        "Originale SDXP1G-Dateien (.sdxp) werden unverändert übernommen. "
+        "Das ältere ZIP-Format für Python-Quelltext bleibt ebenfalls verfügbar."
+    )
     st.download_button(
-        "📦 SDXP-Vorlage herunterladen",
+        "📦 Legacy-ZIP-Vorlage für Python-Plugins herunterladen",
         data=build_sdxp_template(),
-        file_name="streamdex-plugin-vorlage.sdxp",
+        file_name="streamdex-python-plugin-legacy.zip",
         mime="application/zip",
         key="mp_sdxp_template",
     )
-    uploaded = st.file_uploader("StreamDex Pluginpaket (.sdxp)", type=["sdxp"], key="mp_file")
+    uploaded = st.file_uploader(
+        "StreamDex Pluginpaket (.sdxp oder Legacy .zip)",
+        type=["sdxp", "zip"],
+        key="mp_file",
+    )
     if uploaded is not None:
         try:
-            code, info, manifest = read_sdxp_package(uploaded)
+            raw_package = uploaded.getvalue()
+            if not raw_package or len(raw_package) > MAX_SDXP_BYTES:
+                raise ValueError("Eine SDXP-Datei darf maximal 10 MB groß sein.")
+            is_binary_sdxp = raw_package.startswith(SDXP1G_MAGIC)
+            if is_binary_sdxp:
+                package_info = read_sdxp1g_package(uploaded)
+                code, info, manifest = "", {}, {}
+                suggested_id = package_info["suggested_id"]
+                package_size = package_info["size"]
+            else:
+                code, info, manifest = read_sdxp_package(uploaded)
+                suggested_id = info["id"]
+                package_size = len(code.encode("utf-8"))
+            package_error = ""
         except ValueError as exc:
+            raw_package = b""
+            package_info = {}
             code, info, manifest = "", {}, {}
-            st.error(f"SDXP-Paket ungültig: {exc}")
-        if code:
-            errors = []
-            for error in errors:
-                st.error(error)
-            findings = risky_findings(code)
-            if findings:
-                st.warning("Auffällig: " + "; ".join(findings))
-            if not errors:
+            suggested_id = ""
+            package_size = 0
+            package_error = str(exc)
+            st.error(f"SDXP-Paket ungültig: {package_error}")
+
+        if not package_error:
+            file_key = hashlib.sha256(raw_package).hexdigest()[:10]
+            default_pid = suggested_id or str(info.get("id") or "")
+            if is_binary_sdxp:
+                pid_input = st.text_input(
+                    "Plugin-ID (a-z, 0-9 und _)",
+                    value=default_pid,
+                    key=f"mp_pid_{file_key}",
+                    max_chars=40,
+                )
+                pid = pid_input.strip().lower()
+            else:
                 pid = str(info["id"])
-                old = _dict(published.get(pid))
+                st.caption(f"Plugin-ID aus dem ZIP-Paket: {pid}")
+            old = _dict(published.get(pid))
+            errors = []
+            if not ID_RE.fullmatch(pid):
+                errors.append("Die Plugin-ID muss 3 bis 40 Zeichen lang sein und darf nur a-z, 0-9 und _ enthalten.")
+            elif pid in RESERVED_IDS:
+                errors.append("Diese Plugin-ID ist für ein fest eingebautes StreamDex-Modul reserviert.")
+
+            if is_binary_sdxp:
+                version = st.text_input(
+                    "Plugin-Version",
+                    value=str(old.get("version") or "1.0.0"),
+                    key=f"mp_version_{file_key}",
+                    max_chars=30,
+                ).strip()
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,29}", version):
+                    errors.append("Die Versionsnummer ist ungültig.")
+                suggested_name = old.get("name") or _sdxp_display_name(package_info["filename"])
+                author_default = old.get("author") or "StreamDex"
+                desc_default = old.get("desc") or ""
+                category_default = old.get("category") or "Sonstiges"
+                compatibility_default = old.get("compatibility") or "StreamDex"
+                long_default = old.get("long_description") or desc_default
+                features_default = old.get("features") or []
+                requirements_default = old.get("requirements") or ""
                 st.info(
-                    f"**{info.get('name', pid)}** · ID {pid} · v{info.get('version', '?')} · "
-                    f"{round(len(code.encode('utf-8')) / 1024, 1)} KB"
+                    f"**Binäres SDXP1G erkannt** · {package_info['filename']} · "
+                    f"{package_size / 1024:.1f} KB · SHA-256 {package_info['sha256'][:16]}…"
+                )
+                st.warning(
+                    "Dieses SDXP1G-Paket wird unverändert gespeichert. Das Dashboard kann seinen Inhalt "
+                    "nicht entschlüsseln oder statisch auf Quelltext prüfen. Veröffentliche nur Dateien aus "
+                    "vertrauenswürdiger Quelle."
+                )
+            else:
+                version = str(info.get("version") or "?")
+                suggested_name = manifest.get("name") or old.get("name") or info.get("name") or pid
+                author_default = manifest.get("author") or old.get("author") or "StreamDex"
+                desc_default = manifest.get("description") or old.get("desc") or info.get("description") or ""
+                category_default = manifest.get("category") or old.get("category") or "Sonstiges"
+                compatibility_default = manifest.get("compatibility") or old.get("compatibility") or "StreamDex"
+                long_default = manifest.get("long_description") or old.get("long_description") or old.get("desc") or manifest.get("description") or ""
+                features_default = manifest.get("features") if "features" in manifest else old.get("features")
+                requirements_default = manifest.get("requirements") or old.get("requirements") or ""
+                st.info(
+                    f"**{info.get('name', pid)}** · ID {pid} · v{version} · "
+                    f"{package_size / 1024:.1f} KB Quelltext"
                     + (f" · bisher v{old.get('version', '?')}" if old else " · neues Plugin")
                 )
-                c1, c2 = st.columns(2)
-                with c1:
-                    name = st.text_input("Anzeigename", value=str(manifest.get("name") or old.get("name") or info.get("name") or pid), key="mp_name")
-                    author = st.text_input("Autor", value=str(manifest.get("author") or old.get("author") or "StreamDex"), key="mp_author", max_chars=40)
-                    category = st.selectbox("Kategorie", CATEGORIES, index=_category_index(str(manifest.get("category") or old.get("category") or "Sonstiges")), key="mp_category")
-                    short_desc = st.text_input("Kurzbeschreibung", value=str(manifest.get("description") or old.get("desc") or info.get("description") or ""), key="mp_desc", max_chars=300)
-                    compatibility = st.text_input("Kompatibilität", value=str(manifest.get("compatibility") or old.get("compatibility") or "StreamDex"), key="mp_compatibility", max_chars=200)
-                with c2:
-                    long_desc = st.text_area("Ausführliche Beschreibung", value=str(manifest.get("long_description") or old.get("long_description") or old.get("desc") or manifest.get("description") or ""), key="mp_long_desc", height=130, max_chars=5000)
-                    features = st.text_area("Funktionen (eine pro Zeile)", value="\n".join(_text_list(manifest.get("features") if "features" in manifest else old.get("features"))), key="mp_features", height=100)
-                    requirements = st.text_area("Voraussetzungen / Hinweise", value=str(manifest.get("requirements") or old.get("requirements") or ""), key="mp_requirements", height=70, max_chars=500)
-                changelog = st.text_area("Änderungen dieser Version", value="", key="mp_changelog", placeholder="Neu: ...\nVerbessert: ...\nBehoben: ...", max_chars=2000)
-                cover_file = st.file_uploader("Titelbild hochladen (JPG, PNG oder WEBP · max. 5 MB)", type=["jpg", "jpeg", "png", "webp"], key="mp_cover")
-                screenshot_files = st.file_uploader("Screenshots / weitere Bilder (bis zu 6)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key="mp_screenshots")
-                cover_url = st.text_input("Oder Titelbild-URL (HTTPS)", value=str(old.get("cover_image") or ""), key="mp_cover_url")
-                if cover_file is not None:
-                    st.image(cover_file, caption="Titelbild-Vorschau", width=360)
-                elif _safe_image_url(cover_url):
-                    st.image(cover_url, caption="Titelbild-Vorschau", width=360)
+                findings = risky_findings(code)
+                if findings:
+                    st.warning("Auffällig: " + "; ".join(findings))
+
+            if errors:
+                for error in errors:
+                    st.error(error)
+
+            c1, c2 = st.columns(2)
+            with c1:
+                name = st.text_input("Anzeigename", value=str(suggested_name), key=f"mp_name_{file_key}")
+                author = st.text_input("Autor", value=str(author_default), key=f"mp_author_{file_key}", max_chars=40)
+                category = st.selectbox("Kategorie", CATEGORIES, index=_category_index(str(category_default)), key=f"mp_category_{file_key}")
+                short_desc = st.text_input("Kurzbeschreibung", value=str(desc_default), key=f"mp_desc_{file_key}", max_chars=300)
+                compatibility = st.text_input("Kompatibilität", value=str(compatibility_default), key=f"mp_compatibility_{file_key}", max_chars=200)
+            with c2:
+                long_desc = st.text_area("Ausführliche Beschreibung", value=str(long_default), key=f"mp_long_desc_{file_key}", height=130, max_chars=5000)
+                features = st.text_area("Funktionen (eine pro Zeile)", value="\n".join(_text_list(features_default)), key=f"mp_features_{file_key}", height=100)
+                requirements = st.text_area("Voraussetzungen / Hinweise", value=str(requirements_default), key=f"mp_requirements_{file_key}", height=70, max_chars=500)
+            changelog = st.text_area("Änderungen dieser Version", value="", key=f"mp_changelog_{file_key}", placeholder="Neu: ...\nVerbessert: ...\nBehoben: ...", max_chars=2000)
+            cover_file = st.file_uploader("Titelbild hochladen (JPG, PNG oder WEBP · max. 5 MB)", type=["jpg", "jpeg", "png", "webp"], key=f"mp_cover_{file_key}")
+            screenshot_files = st.file_uploader("Screenshots / weitere Bilder (bis zu 6)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key=f"mp_screenshots_{file_key}")
+            cover_url = st.text_input("Oder Titelbild-URL (HTTPS)", value=str(old.get("cover_image") or ""), key=f"mp_cover_url_{file_key}")
+            if cover_file is not None:
+                st.image(cover_file, caption="Titelbild-Vorschau", width=360)
+            elif _safe_image_url(cover_url):
+                st.image(cover_url, caption="Titelbild-Vorschau", width=360)
+
+            if is_binary_sdxp:
+                with st.expander("Technische Paketinformationen"):
+                    st.code("SDXP1G", language="text")
+                    st.write(f"Dateigröße: {package_size:,} Bytes")
+                    st.write(f"SHA-256: {package_info['sha256']}")
+            else:
                 with st.expander("Quelltext vor Veröffentlichung ansehen"):
                     st.code(code, language="python")
-                if st.button("✅ Plugin-Version veröffentlichen", key="mp_publish", type="primary", disabled=bool(errors)):
-                    try:
-                        image_details = _upload_details(pid, cover_file, screenshot_files, old)
-                        if cover_file is None and _safe_image_url(cover_url):
-                            image_details["cover_image"] = _safe_image_url(cover_url)
-                        elif cover_file is None and cover_url.strip() and not _safe_image_url(cover_url):
-                            raise ValueError("Titelbild-URL muss eine gültige HTTPS-Adresse sein.")
-                        details = {
-                            **image_details,
-                            "name": name,
-                            "category": category,
-                            "long_description": long_desc,
-                            "features": _text_list(features),
-                            "compatibility": compatibility,
-                            "requirements": requirements,
-                            "changelog": changelog,
-                        }
+
+            if st.button("✅ Plugin-Version veröffentlichen", key=f"mp_publish_{file_key}", type="primary", disabled=bool(errors)):
+                try:
+                    image_details = _upload_details(pid, cover_file, screenshot_files, old)
+                    if cover_file is None and _safe_image_url(cover_url):
+                        image_details["cover_image"] = _safe_image_url(cover_url)
+                    elif cover_file is None and cover_url.strip() and not _safe_image_url(cover_url):
+                        raise ValueError("Titelbild-URL muss eine gültige HTTPS-Adresse sein.")
+                    details = {
+                        **image_details,
+                        "name": name,
+                        "category": category,
+                        "long_description": long_desc,
+                        "features": _text_list(features),
+                        "compatibility": compatibility,
+                        "requirements": requirements,
+                        "changelog": changelog,
+                    }
+                    if is_binary_sdxp:
+                        published_id = publish_sdxp_binary(uploaded, pid, version, author, short_desc, actor, details)
+                    else:
                         published_id = publish_plugin(code, author, short_desc, actor, details)
-                        st.success(f"„{published_id}“ v{info.get('version', '?')} wurde veröffentlicht.")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Veröffentlichen fehlgeschlagen: {exc}")
+                    st.success(f"„{published_id}“ v{version} wurde veröffentlicht.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Veröffentlichen fehlgeschlagen: {exc}")
 
     st.divider()
     st.markdown(f"### ✅ Veröffentlichte Plugins ({len(published)})")
