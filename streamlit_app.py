@@ -23,6 +23,7 @@ from admin_search import render_admin_search
 from admin_events import render_admin_events
 from admin_registry import render_admin_registry, render_arcaid_admin
 from admin_system import render_admin_system_status
+from admin_marketplace import render_admin_marketplace
 from device_manager import render_device_manager
 from download_manager import render_download_manager
 from download_tracking import render_download_redirect
@@ -71,6 +72,7 @@ ADMIN_NAV_GROUPS = [
         ("lurk", "👁️ StreamDex Lurk"),
         ("mod_control", "🛡️ StreamDex Mod Control"),
         ("arcaid", "🗃️ StreamDex Arcaid"),
+        ("marketplace", "🛒 Plugin-Marktplatz"),
     ]),
     ("VERWALTUNG", [
         ("users", "👤 Nutzer & Accounts"),
@@ -89,6 +91,7 @@ ADMIN_NAV_GROUPS = [
 ]
 
 ADMIN_PAGE_TITLES = {
+    "marketplace": "Plugin-Marktplatz",
     "overview": "Control Center",
     "apps": "Produktportfolio",
     "public_products": "Öffentliche Produktseite",
@@ -1106,6 +1109,9 @@ def main():
         return
     if page == "arcaid":
         render_arcaid_admin()
+        return
+    if page == "marketplace":
+        render_admin_marketplace(ADMIN_NAME)
         return
     if page == "system":
         render_admin_system_status()
