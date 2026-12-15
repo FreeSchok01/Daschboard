@@ -2,7 +2,7 @@
 
 Kompatible Client-Daten bleiben unter marketplace/index/<id> und marketplace/code/<id>.
 Vorige Versionen werden zusätzlich unter marketplace/releases/<id>/<key> archiviert.
-Bilder liegen in Firebase Storage; in der Datenbank bleiben nur öffentliche Download-URLs.
+SDXP-Pakete und Marktplatzbilder liegen als Assets in öffentlichen GitHub-Releases; in Firebase bleiben nur Metadaten und Download-URLs.
 """
 import ast
 import hashlib
@@ -416,9 +416,9 @@ def upload_plugin_package(upload, plugin_id, version):
         "application/vnd.streamdex.sdxp",
         f"StreamDex Plugin {plugin_id} · v{safe_version}",
         (
-            f"Originales SDXP1G-Paket für StreamDex.\\n\\n"
-            f"Plugin: {plugin_id}\\nVersion: {safe_version}\\n"
-            f"SHA-256: {digest}\\nDateigröße: {package['size']} Bytes"
+            f"Originales SDXP1G-Paket für StreamDex.\n\n"
+            f"Plugin: {plugin_id}\nVersion: {safe_version}\n"
+            f"SHA-256: {digest}\nDateigröße: {package['size']} Bytes"
         ),
     )
     return {
@@ -454,7 +454,10 @@ def publish_plugin(code, author, desc="", actor="Admin", details=None):
     details = _dict(details)
     now_ms = int(time.time() * 1000)
     meta = dict(old_meta)
-    for package_field in ("package_url", "package_name", "package_sha256", "package_size", "package_format", "plugin_format"):
+    for package_field in (
+        "package_url", "package_name", "package_sha256", "package_size",
+        "package_format", "plugin_format", "package_storage", "package_release_tag",
+    ):
         meta.pop(package_field, None)
     meta.update({
         "name": str(details.get("name") or info.get("name") or pid).strip()[:60],
@@ -651,10 +654,22 @@ def render_admin_marketplace(actor="Support"):
     )
     if not _github_storage_config()[0]:
         st.info(
-            "SDXP-Dateien und hochgeladene Marktplatzbilder werden kostenlos über GitHub-Releases gespeichert. "
-            "Richte dafür in Streamlit Secrets ein [github]-Token mit Contents-Berechtigung (Read and write) ein. "
-            "Alternativ kannst du Titelbilder über eine HTTPS-URL einbinden."
+            "SDXP-Dateien und hochgeladene Marktplatzbilder werden über GitHub-Releases gespeichert. "
+            "Für Uploads fehlt noch das GitHub-Token in Streamlit Secrets. "
+            "Du kannst Titelbilder alternativ über eine HTTPS-URL einbinden."
         )
+        with st.expander("GitHub-Dateispeicher einrichten"):
+            st.markdown(
+                "Erstelle ein Fine-grained Personal Access Token nur für "
+                "[FreeSchok01/Daschboard](https://github.com/FreeSchok01/Daschboard) "
+                "mit **Contents: Read and write** und hinterlege es hier:"
+            )
+            st.code(
+                '[github]\ntoken = "github_pat_DEIN_TOKEN"\n'
+                'repository = "FreeSchok01/Daschboard"',
+                language="toml",
+            )
+            st.caption("Das Token bleibt serverseitig in Streamlit Secrets und wird nicht veröffentlicht.")
 
     published = _dict(db.reference("marketplace/index").get())
     st.markdown("### ⬆️ SDXP-Plugin veröffentlichen oder aktualisieren")
