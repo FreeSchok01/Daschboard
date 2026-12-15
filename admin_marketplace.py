@@ -364,7 +364,7 @@ def publish_plugin(code, author, desc="", actor="Admin", details=None):
     details = _dict(details)
     now_ms = int(time.time() * 1000)
     meta = dict(old_meta)
-    for package_field in ("package_url", "package_name", "package_sha256", "package_size", "package_format"):
+    for package_field in ("package_url", "package_name", "package_sha256", "package_size", "package_format", "plugin_format"):
         meta.pop(package_field, None)
     meta.update({
         "name": str(details.get("name") or info.get("name") or pid).strip()[:60],
@@ -594,12 +594,10 @@ def render_admin_marketplace(actor="Support"):
                 package_info = read_sdxp1g_package(uploaded)
                 code, info, manifest = "", {}, {}
                 suggested_id = package_info["suggested_id"]
-                detected_format = "SDXP1G"
                 package_size = package_info["size"]
             else:
                 code, info, manifest = read_sdxp_package(uploaded)
                 suggested_id = info["id"]
-                detected_format = "ZIP-SDXP v1"
                 package_size = len(code.encode("utf-8"))
             package_error = ""
         except ValueError as exc:
@@ -607,7 +605,6 @@ def render_admin_marketplace(actor="Support"):
             package_info = {}
             code, info, manifest = "", {}, {}
             suggested_id = ""
-            detected_format = ""
             package_size = 0
             package_error = str(exc)
             st.error(f"SDXP-Paket ungültig: {package_error}")
@@ -615,13 +612,17 @@ def render_admin_marketplace(actor="Support"):
         if not package_error:
             file_key = hashlib.sha256(raw_package).hexdigest()[:10]
             default_pid = suggested_id or str(info.get("id") or "")
-            pid_input = st.text_input(
-                "Plugin-ID (a-z, 0-9 und _)",
-                value=default_pid,
-                key=f"mp_pid_{file_key}",
-                max_chars=40,
-            )
-            pid = pid_input.strip().lower()
+            if is_binary_sdxp:
+                pid_input = st.text_input(
+                    "Plugin-ID (a-z, 0-9 und _)",
+                    value=default_pid,
+                    key=f"mp_pid_{file_key}",
+                    max_chars=40,
+                )
+                pid = pid_input.strip().lower()
+            else:
+                pid = str(info["id"])
+                st.caption(f"Plugin-ID aus dem ZIP-Paket: {pid}")
             old = _dict(published.get(pid))
             errors = []
             if not ID_RE.fullmatch(pid):
