@@ -1,9 +1,9 @@
-"""Plugin-Marktplatz im StreamDex OS Adminbereich: eingereichte Plugins prüfen, freigeben, ablehnen, entfernen.
+"""Plugin-Marktplatz im StreamDex OS Adminbereich: Plugins hochladen, veröffentlichen und entfernen.
 
+Hochgeladen wird nur hier. Die StreamDex-App kann veröffentlichte Plugins ansehen und installieren.
 Datenmodell in Firebase (Zugriff hier über das Admin-SDK, die Datenbankregeln gelten dafür nicht):
-  marketplace/pending/<id>  eingereicht von der App (Metadaten + code)
-  marketplace/index/<id>    freigegebene Metadaten, öffentlich lesbar
-  marketplace/code/<id>     freigegebener Quelltext, öffentlich lesbar
+  marketplace/index/<id>  Metadaten, öffentlich lesbar
+  marketplace/code/<id>   Quelltext, öffentlich lesbar
 """
 import ast
 import hashlib
@@ -20,8 +20,12 @@ from admin_audit import write_admin_audit
 TZ = ZoneInfo("Europe/Berlin")
 ID_RE = re.compile(r"^[a-z0-9_]{3,40}$")
 MAX_BYTES = 200_000
+# In der App fest eingebaute Plugins: Die App installiert keine gleichnamigen Marktplatz-Plugins.
+RESERVED_IDS = {"huestudio", "mining", "arena", "tts", "wunschlisten", "turnier", "viewerqueue", "socialrotator",
+                "snowball_royale", "bingo", "duck_race", "kill_challenge", "christmas_tree", "ultimate_level_card",
+                "marktplatz"}
 
-# Reine Prüfhilfe für Admins, KEINE Sicherheitsgarantie: Muster, die ein Plugin riskant machen können.
+# Reine Lesehilfe, KEINE Sicherheitsgarantie: Muster, die ein Plugin riskant machen können.
 RISKY = [
     (r"\b(subprocess|os\.system|os\.popen|pty)\b", "startet Programme"),
     (r"\b(eval|exec|compile)\s*\(", "führt dynamischen Code aus"),
@@ -42,43 +46,45 @@ def risky_findings(code):
     return [text for pattern, text in RISKY if re.search(pattern, code)]
 
 
-def validate_pending(pid, entry):
-    """Gibt eine Liste von Fehlern zurück; leer = formal in Ordnung."""
-    errors = []
-    if not ID_RE.match(str(pid)):
-        errors.append("Ungültige Plugin-ID.")
-    if not isinstance(entry, dict) or not isinstance(entry.get("code"), str):
-        return errors + ["Eintrag enthält keinen Quelltext."]
-    code = entry["code"]
+def validate_plugin_code(code):
+    """Gibt (info, fehler) zurück. info = PLUGIN_INFO als Dict; fehler leer = formal in Ordnung."""
+    errors, info = [], {}
+    if not isinstance(code, str) or not code.strip():
+        return info, ["Die Datei ist leer."]
     if len(code.encode("utf-8")) > MAX_BYTES:
         errors.append("Quelltext ist größer als 200 KB.")
-    if sha256_hex(code) != entry.get("sha256"):
-        errors.append("Prüfsumme passt nicht zum Quelltext.")
     try:
         tree = ast.parse(code)
-        if not any(isinstance(n, ast.FunctionDef) and n.name == "register" for n in tree.body):
-            errors.append("Funktion register(api) fehlt.")
     except SyntaxError as exc:
-        errors.append(f"Python-Syntaxfehler: {exc.msg} (Zeile {exc.lineno}).")
-    return errors
+        return info, errors + [f"Python-Syntaxfehler: {exc.msg} (Zeile {exc.lineno})."]
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "register" for n in tree.body):
+        errors.append("Funktion register(api) fehlt.")
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PLUGIN_INFO" for t in node.targets):
+            try:
+                info = ast.literal_eval(node.value)
+            except ValueError:
+                pass
+    if not isinstance(info, dict) or not ID_RE.match(str(info.get("id", ""))):
+        errors.append("PLUGIN_INFO braucht eine id (a-z, 0-9, _, 3 bis 40 Zeichen).")
+    elif info["id"] in RESERVED_IDS:
+        errors.append(f"Die ID „{info['id']}“ ist in der App fest eingebaut.")
+    return info if isinstance(info, dict) else {}, errors
 
 
-def approve_plugin(pid, entry, actor="Admin"):
-    errors = validate_pending(pid, entry)
+def publish_plugin(code, author, desc="", actor="Admin"):
+    info, errors = validate_plugin_code(code)
     if errors:
         raise ValueError(" ".join(errors))
-    meta = {k: v for k, v in entry.items() if k != "code"}
-    meta.update(approved_by=str(actor)[:60], approved_ms=int(time.time() * 1000))
-    db.reference(f"marketplace/code/{pid}").set(entry["code"])    # erst Code, dann Index: kein Eintrag ohne Code
+    pid = str(info["id"])
+    meta = {"name": str(info.get("name") or pid)[:60], "author": str(author or "StreamDex").strip()[:40],
+            "version": str(info.get("version", "?"))[:20], "desc": str(desc or info.get("description") or "")[:300],
+            "sha256": sha256_hex(code), "size": len(code.encode("utf-8")), "time": int(time.time()),
+            "published_by": str(actor)[:60], "published_ms": int(time.time() * 1000)}
+    db.reference(f"marketplace/code/{pid}").set(code)    # erst Code, dann Index: kein Eintrag ohne Code
     db.reference(f"marketplace/index/{pid}").set(meta)
-    db.reference(f"marketplace/pending/{pid}").delete()
-    write_admin_audit("Plugin freigegeben", "Marktplatz", pid, actor)
-
-
-def reject_plugin(pid, actor="Admin"):
-    if ID_RE.match(str(pid)):
-        db.reference(f"marketplace/pending/{pid}").delete()
-        write_admin_audit("Plugin abgelehnt", "Marktplatz", pid, actor)
+    write_admin_audit("Plugin veröffentlicht", "Marktplatz", f"{pid} v{meta['version']}", actor)
+    return pid
 
 
 def unpublish_plugin(pid, actor="Admin"):
@@ -101,61 +107,56 @@ def _dict(value):
 
 def render_admin_marketplace(actor="Support"):
     st.markdown("## 🛒 Plugin-Marktplatz")
-    st.warning(
-        "Ein freigegebenes Plugin ist Python-Code, der nach der Installation mit vollem Zugriff auf PC und StreamDex läuft, "
-        "auch auf die Twitch-Anmeldung. Gib nur frei, was du im Quelltext gelesen und verstanden hast. "
-        "Die Auffälligkeiten unten sind eine Lesehilfe, kein Virenscanner."
-    )
-    pending = _dict(db.reference("marketplace/pending").get())
+    st.caption("Hier lädst du Plugins hoch. In der StreamDex-App können Nutzer sie ansehen und mit einem Klick in den plugins-Ordner installieren.")
+    st.warning("Ein Plugin ist Python-Code, der nach der Installation mit vollem Zugriff auf PC und StreamDex läuft, "
+               "auch auf die Twitch-Anmeldung. Veröffentliche nur Code, den du selbst gelesen und verstanden hast.")
     published = _dict(db.reference("marketplace/index").get())
-    c = st.columns(2)
-    c[0].metric("Zur Prüfung eingereicht", len(pending))
-    c[1].metric("Veröffentlicht", len(published))
 
-    tab_pending, tab_live = st.tabs(["📥 Eingereicht", "✅ Veröffentlicht"])
-    with tab_pending:
-        if not pending:
-            st.info("Nichts zu prüfen.")
-        for pid, entry in sorted(pending.items(), key=lambda kv: _dict(kv[1]).get("time", 0)):
-            entry = _dict(entry)
-            with st.container(border=True):
-                st.markdown(f"### {entry.get('name', pid)} · v{entry.get('version', '?')}")
-                replaces = " · **ersetzt ein veröffentlichtes Plugin**" if pid in published else ""
-                st.caption(f"ID `{pid}` · von {entry.get('author', '?')} · {round(int(entry.get('size') or 0) / 1024, 1)} KB · "
-                           f"{_when(int(entry.get('time') or 0) * 1000)}{replaces}")
-                st.write(entry.get("desc") or "—")
-                errors = validate_pending(pid, entry)
-                for err in errors:
-                    st.error(err)
-                code = entry.get("code") if isinstance(entry.get("code"), str) else ""
-                findings = risky_findings(code)
-                if findings:
-                    st.warning("Auffällig: " + "; ".join(findings))
-                else:
-                    st.success("Keine der bekannten Auffälligkeiten gefunden. Das ersetzt nicht das Lesen des Codes.")
-                with st.expander("Quelltext ansehen"):
-                    st.code(code, language="python")
-                st.caption(f"SHA-256: {sha256_hex(code)}")
-                reviewed = st.checkbox("Ich habe den Quelltext gelesen und halte ihn für unbedenklich.", key=f"mp_ok_{pid}")
-                b = st.columns(2)
-                if b[0].button("✅ Freigeben", key=f"mp_approve_{pid}", disabled=bool(errors) or not reviewed, type="primary"):
-                    try:
-                        approve_plugin(pid, entry, actor)
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Freigabe fehlgeschlagen: {exc}")
-                if b[1].button("🗑️ Ablehnen", key=f"mp_reject_{pid}"):
-                    reject_plugin(pid, actor)
+    st.markdown("### ⬆️ Plugin hochladen")
+    file = st.file_uploader("Plugin-Datei (.py)", type=["py"], key="mp_file")
+    c = st.columns(2)
+    author = c[0].text_input("Autor", value="StreamDex", key="mp_author", max_chars=40)
+    desc = c[1].text_input("Kurzbeschreibung (optional)", key="mp_desc", max_chars=300)
+    if file is not None:
+        try:
+            code = file.getvalue().decode("utf-8")
+        except UnicodeDecodeError:
+            code = ""
+            st.error("Die Datei ist nicht UTF-8-kodiert.")
+        if code:
+            info, errors = validate_plugin_code(code)
+            for err in errors:
+                st.error(err)
+            if not errors:
+                pid = str(info["id"])
+                old = _dict(published.get(pid))
+                st.info(f"**{info.get('name', pid)}** · ID `{pid}` · v{info.get('version', '?')} · {round(len(code.encode('utf-8')) / 1024, 1)} KB"
+                        + (f" · ersetzt veröffentlichte Version v{old.get('version', '?')}" if old else ""))
+            findings = risky_findings(code)
+            if findings:
+                st.warning("Auffällig: " + "; ".join(findings))
+            with st.expander("Quelltext ansehen"):
+                st.code(code, language="python")
+            if st.button("✅ Veröffentlichen", key="mp_publish", type="primary", disabled=bool(errors)):
+                try:
+                    pid = publish_plugin(code, author, desc, actor)
+                    st.success(f"„{pid}“ ist jetzt im Marktplatz.")
                     st.rerun()
-    with tab_live:
-        if not published:
-            st.info("Noch nichts veröffentlicht.")
-        for pid, meta in sorted(published.items()):
-            meta = _dict(meta)
-            with st.container(border=True):
-                st.markdown(f"**{meta.get('name', pid)}** · v{meta.get('version', '?')} · von {meta.get('author', '?')}")
-                st.caption(f"ID `{pid}` · freigegeben {_when(meta.get('approved_ms'))} von {meta.get('approved_by', '?')}")
-                st.write(meta.get("desc") or "—")
-                if st.button("Aus dem Marktplatz entfernen", key=f"mp_unpub_{pid}"):
-                    unpublish_plugin(pid, actor)
-                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Veröffentlichen fehlgeschlagen: {exc}")
+
+    st.divider()
+    st.markdown(f"### ✅ Veröffentlicht ({len(published)})")
+    if not published:
+        st.info("Noch nichts veröffentlicht.")
+    for pid, meta in sorted(published.items()):
+        meta = _dict(meta)
+        with st.container(border=True):
+            st.markdown(f"**{meta.get('name', pid)}** · v{meta.get('version', '?')} · von {meta.get('author', '?')}")
+            st.caption(f"ID `{pid}` · {round(int(meta.get('size') or 0) / 1024, 1)} KB · {_when(meta.get('published_ms'))}")
+            st.write(meta.get("desc") or "—")
+            with st.expander("Quelltext ansehen"):
+                st.code(db.reference(f"marketplace/code/{pid}").get() or "", language="python")
+            if st.button("Aus dem Marktplatz entfernen", key=f"mp_unpub_{pid}"):
+                unpublish_plugin(pid, actor)
+                st.rerun()
