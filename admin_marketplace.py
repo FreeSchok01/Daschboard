@@ -235,16 +235,41 @@ def build_sdxp_template():
 
 
 def _storage_bucket_name():
-    """Liest den Bucket aus Streamlit Secrets; alte Deployments funktionieren weiter."""
+    """Liest den Storage-Bucket aus allen unterstützten Firebase-Konfigurationsformen."""
+    candidates = []
     try:
-        value = st.secrets.get("firebase_storage_bucket", "")
-        if not value:
-            firebase_cfg = st.secrets.get("firebase", {})
-            if hasattr(firebase_cfg, "get"):
-                value = firebase_cfg.get("storage_bucket", "")
-        return str(value or "").strip()
+        candidates.append(st.secrets.get("firebase_storage_bucket", ""))
+        firebase_cfg = st.secrets.get("firebase", {})
+        if hasattr(firebase_cfg, "get"):
+            candidates.append(firebase_cfg.get("storage_bucket", ""))
+        # Manche Deployments speichern das komplette Service-Account-JSON als firebase_json.
+        firebase_json = st.secrets.get("firebase_json", "")
+        if firebase_json:
+            try:
+                info = json.loads(firebase_json) if isinstance(firebase_json, str) else dict(firebase_json)
+                candidates.extend((info.get("storageBucket"), info.get("storage_bucket")))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
     except Exception:
-        return ""
+        # Secrets können je nach Streamlit-Version unterschiedliche Mapping-Typen liefern.
+        pass
+
+    # Bereits initialisierte Firebase-App als zusätzliche Quelle berücksichtigen.
+    try:
+        from firebase_admin import get_app
+        options = get_app().options
+        if hasattr(options, "get"):
+            candidates.append(options.get("storageBucket"))
+    except Exception:
+        pass
+
+    for candidate in candidates:
+        value = str(candidate or "").strip().strip('"').strip("'")
+        if value.startswith("gs://"):
+            value = value[5:].split("/", 1)[0].strip()
+        if value:
+            return value
+    return ""
 
 
 def upload_plugin_image(upload, plugin_id, kind="image"):
