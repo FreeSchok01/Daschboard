@@ -303,6 +303,25 @@ def test_public_listing_reads_public_metadata_and_filters_invalid_ids(memory_db)
     assert "SECRET PLUGIN SOURCE" not in str(plugins)
 
 
+def test_public_listing_provides_only_firebase_package_download_urls(memory_db):
+    memory_db.set("marketplace/index/raidmatch", {
+        "name": "RaidMatch", "version": "1.0.0",
+        "package_url": "https://firebasestorage.googleapis.com/v0/b/demo/o/raidmatch.sdxp?alt=media&token=x",
+        "package_name": "raidmatch.sdxp", "package_size": 1024, "package_format": "SDXP1G",
+    })
+    memory_db.set("marketplace/index/unsafe_plugin", {
+        "name": "Unsafe link", "package_url": "https://evil.example/raidmatch.sdxp",
+    })
+
+    plugins = public_marketplace.load_public_plugins()
+    by_id = {plugin["id"]: plugin for plugin in plugins}
+
+    assert by_id["raidmatch"]["package_url"].startswith("https://firebasestorage.googleapis.com/")
+    assert by_id["raidmatch"]["package_name"] == "raidmatch.sdxp"
+    assert by_id["raidmatch"]["package_size"] == 1024
+    assert by_id["unsafe_plugin"]["package_url"] == ""
+
+
 def test_unpublish_removes_active_plugin_but_keeps_release_archive(memory_db):
     admin_marketplace.publish_plugin(plugin_code("1.0.0"), "Dev", "Description")
     admin_marketplace.publish_plugin(plugin_code("1.1.0"), "Dev", "Updated")
