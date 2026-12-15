@@ -2,7 +2,7 @@
 
 Kompatible Client-Daten bleiben unter marketplace/index/<id> und marketplace/code/<id>.
 Vorige Versionen werden zusätzlich unter marketplace/releases/<id>/<key> archiviert.
-Bilder liegen in Firebase Storage; in der Datenbank bleiben nur öffentliche Download-URLs.
+SDXP-Pakete und Marktplatzbilder liegen als Assets in öffentlichen GitHub-Releases; in Firebase bleiben nur Metadaten und Download-URLs.
 """
 import ast
 import hashlib
@@ -11,13 +11,13 @@ import json
 import re
 import zipfile
 import time
-import uuid
 from datetime import datetime
 from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
+import httpx
 import streamlit as st
-from firebase_admin import db, storage
+from firebase_admin import db
 
 from admin_audit import write_admin_audit
 
@@ -234,46 +234,124 @@ def build_sdxp_template():
     return output.getvalue()
 
 
-def _storage_bucket_name():
-    """Liest den Storage-Bucket aus allen unterstützten Firebase-Konfigurationsformen."""
-    candidates = []
+def _github_storage_config():
+    """Liest das serverseitige GitHub-Token und das Ziel-Repository aus Streamlit Secrets."""
+    token = ""
+    repository = "FreeSchok01/Daschboard"
     try:
-        candidates.append(st.secrets.get("firebase_storage_bucket", ""))
-        firebase_cfg = st.secrets.get("firebase", {})
-        if hasattr(firebase_cfg, "get"):
-            candidates.append(firebase_cfg.get("storage_bucket", ""))
-        # Manche Deployments speichern das komplette Service-Account-JSON als firebase_json.
-        firebase_json = st.secrets.get("firebase_json", "")
-        if firebase_json:
-            try:
-                info = json.loads(firebase_json) if isinstance(firebase_json, str) else dict(firebase_json)
-                candidates.extend((info.get("storageBucket"), info.get("storage_bucket")))
-            except (TypeError, ValueError, json.JSONDecodeError):
-                pass
+        github_cfg = st.secrets.get("github", {})
+        if not hasattr(github_cfg, "get"):
+            github_cfg = {}
+        token = str(github_cfg.get("token") or st.secrets.get("github_token") or "").strip()
+        repository = str(
+            github_cfg.get("repository")
+            or st.secrets.get("github_repository")
+            or repository
+        ).strip()
     except Exception:
-        # Secrets können je nach Streamlit-Version unterschiedliche Mapping-Typen liefern.
-        pass
+        return "", repository
 
-    # Bereits initialisierte Firebase-App als zusätzliche Quelle berücksichtigen.
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise RuntimeError("Das GitHub-Repository in Streamlit Secrets ist ungültig.")
+    return token, repository
+
+
+def _github_api_request(method, url, expected=(200,), **kwargs):
+    """Führt einen authentifizierten GitHub-API-Aufruf aus, ohne das Token offenzulegen."""
+    token, repository = _github_storage_config()
+    if not token:
+        raise RuntimeError(
+            "GitHub-Dateispeicher ist noch nicht eingerichtet. Ergänze in Streamlit Secrets "
+            "unter [github] ein Token mit Contents-Berechtigung (Read and write)."
+        )
+    if not str(url).startswith("https://"):
+        url = f"https://api.github.com/repos/{repository}/{str(url).lstrip('/')}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "StreamDex-Marketplace",
+    }
+    supplied_headers = kwargs.pop("headers", {})
+    headers.update(supplied_headers)
     try:
-        from firebase_admin import get_app
-        options = get_app().options
-        if hasattr(options, "get"):
-            candidates.append(options.get("storageBucket"))
-    except Exception:
-        pass
+        response = httpx.request(method, url, headers=headers, timeout=60, **kwargs)
+    except httpx.HTTPError as exc:
+        raise RuntimeError("GitHub-Dateispeicher ist momentan nicht erreichbar.") from exc
+    if response.status_code not in expected:
+        detail = ""
+        try:
+            detail = str(response.json().get("message") or "")
+        except (ValueError, AttributeError):
+            detail = ""
+        if response.status_code in (401, 403):
+            detail = "Token ungültig oder ohne ausreichende Repository-Berechtigung."
+        elif response.status_code == 404:
+            detail = detail or "Repository oder Release nicht gefunden."
+        raise RuntimeError(
+            f"GitHub-Dateispeicher meldet HTTP {response.status_code}"
+            + (f": {detail[:240]}" if detail else ".")
+        )
+    return response
 
-    for candidate in candidates:
-        value = str(candidate or "").strip().strip('"').strip("'")
-        if value.startswith("gs://"):
-            value = value[5:].split("/", 1)[0].strip()
-        if value:
-            return value
-    return ""
 
+def _ensure_github_release(tag, title, body):
+    """Findet oder erstellt ein GitHub-Release für Marketplace-Dateien."""
+    encoded_tag = quote(str(tag), safe="")
+    lookup = _github_api_request(
+        "GET", f"releases/tags/{encoded_tag}", expected=(200, 404)
+    )
+    if lookup.status_code == 200:
+        return lookup.json()
+    created = _github_api_request(
+        "POST",
+        "releases",
+        expected=(201,),
+        json={
+            "tag_name": tag,
+            "name": title[:120],
+            "body": body[:5000],
+            "draft": False,
+            "prerelease": False,
+        },
+    ).json()
+    if not created.get("upload_url") or not created.get("id"):
+        raise RuntimeError("GitHub hat kein gültiges Release für den Datei-Upload zurückgegeben.")
+    return created
+
+
+def _upload_github_release_asset(payload, tag, filename, content_type, title, body):
+    """Lädt ein Asset in ein öffentliches GitHub-Release und gibt dessen Download-URL zurück."""
+    if not isinstance(payload, (bytes, bytearray)) or not payload:
+        raise ValueError("Die hochzuladende Datei ist leer.")
+    release = _ensure_github_release(tag, title, body)
+    for asset in release.get("assets", []):
+        if (
+            asset.get("name") == filename
+            and asset.get("state", "uploaded") == "uploaded"
+            and int(asset.get("size") or -1) == len(payload)
+            and asset.get("browser_download_url")
+        ):
+            return str(asset["browser_download_url"])
+
+    upload_url = str(release.get("upload_url") or "").split("{", 1)[0]
+    if not upload_url.startswith("https://uploads.github.com/"):
+        raise RuntimeError("GitHub hat keine gültige Asset-Upload-Adresse zurückgegeben.")
+    uploaded = _github_api_request(
+        "POST",
+        upload_url,
+        expected=(201,),
+        params={"name": filename},
+        content=bytes(payload),
+        headers={"Content-Type": content_type},
+    ).json()
+    download_url = str(uploaded.get("browser_download_url") or "")
+    if not download_url.startswith("https://github.com/"):
+        raise RuntimeError("GitHub hat keine öffentliche Download-Adresse für das Asset zurückgegeben.")
+    return download_url
 
 def upload_plugin_image(upload, plugin_id, kind="image"):
-    """Optimiert ein Bild und lädt es mit Firebase-Download-Token in Storage hoch."""
+    """Optimiert ein Bild und speichert es als Asset in einem öffentlichen GitHub-Release."""
     if not upload:
         return ""
     if not ID_RE.fullmatch(str(plugin_id)):
@@ -283,12 +361,6 @@ def upload_plugin_image(upload, plugin_id, kind="image"):
         raise ValueError("Ein Bild darf maximal 5 MB groß sein.")
     if str(getattr(upload, "type", "")).lower() not in ("image/jpeg", "image/png", "image/webp"):
         raise ValueError("Erlaubt sind JPG-, PNG- und WEBP-Bilder.")
-    bucket_name = _storage_bucket_name()
-    if not bucket_name:
-        raise RuntimeError(
-            "Firebase Storage ist noch nicht konfiguriert. Ergänze in Streamlit Secrets "
-            "firebase_storage_bucket = dein-projekt.firebasestorage.app."
-        )
     try:
         from PIL import Image, ImageOps
         image = Image.open(io.BytesIO(raw))
@@ -307,64 +379,54 @@ def upload_plugin_image(upload, plugin_id, kind="image"):
         raise ValueError("Das Bild konnte nicht gelesen oder verarbeitet werden.") from exc
 
     safe_kind = re.sub(r"[^a-z0-9_-]", "", str(kind).lower())[:20] or "image"
-    object_name = f"marketplace/{plugin_id}/{int(time.time() * 1000)}-{safe_kind}-{uuid.uuid4().hex[:8]}.jpg"
-    token = str(uuid.uuid4())
-    blob = storage.bucket(bucket_name).blob(object_name)
-    blob.upload_from_string(payload, content_type="image/jpeg")
-    blob.metadata = {"firebaseStorageDownloadTokens": token}
-    blob.cache_control = "public,max-age=31536000,immutable"
-    blob.patch()
-    return (
-        f"https://firebasestorage.googleapis.com/v0/b/{quote(bucket_name, safe='')}"
-        f"/o/{quote(object_name, safe='')}?alt=media&token={token}"
+    digest = hashlib.sha256(payload).hexdigest()
+    filename = f"{safe_kind}-{digest[:12]}.jpg"
+    tag = f"streamdex-marketplace-assets-{plugin_id}"
+    return _upload_github_release_asset(
+        payload,
+        tag,
+        filename,
+        "image/jpeg",
+        f"StreamDex Marketplace Assets · {plugin_id}",
+        "Optimierte Titelbilder und Screenshots für den StreamDex Plugin-Marktplatz.",
     )
 
-
 def upload_plugin_package(upload, plugin_id, version):
-    """Speichert ein SDXP1G-Paket bytegenau in Firebase Storage."""
+    """Speichert ein SDXP1G-Paket unverändert als Asset in einem GitHub-Release."""
     package = read_sdxp1g_package(upload)
     if not ID_RE.fullmatch(str(plugin_id)) or str(plugin_id) in RESERVED_IDS:
         raise ValueError("Ungültige Plugin-ID.")
     version = str(version or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,29}", version):
         raise ValueError("Ungültige Versionsnummer. Erlaubt sind Buchstaben, Zahlen, Punkt, Unterstrich, + und -.")
-    bucket_name = _storage_bucket_name()
-    if not bucket_name:
-        raise RuntimeError(
-            "Firebase Storage ist noch nicht konfiguriert. Ergänze in Streamlit Secrets "
-            "firebase_storage_bucket = dein-projekt.firebasestorage.app."
-        )
+
     safe_version = re.sub(r"[^A-Za-z0-9._+-]", "_", version)[:30]
     safe_filename = re.sub(r"[^A-Za-z0-9._-]", "_", package["filename"])[:100]
     if not safe_filename.lower().endswith(".sdxp"):
         safe_filename = f"{plugin_id}-{safe_version}.sdxp"
-    object_name = (
-        f"marketplace/packages/{plugin_id}/"
-        f"{plugin_id}-{safe_version}-{uuid.uuid4().hex[:10]}.sdxp"
-    )
-    token = str(uuid.uuid4())
-    blob = storage.bucket(bucket_name).blob(object_name)
-    blob.upload_from_string(package["data"], content_type="application/vnd.streamdex.sdxp")
-    blob.metadata = {
-        "firebaseStorageDownloadTokens": token,
-        "sha256": package["sha256"],
-        "sdxpFormat": "SDXP1G",
-    }
-    blob.content_disposition = f'attachment; filename="{safe_filename}"'
-    blob.cache_control = "public,max-age=31536000,immutable"
-    blob.patch()
-    url = (
-        f"https://firebasestorage.googleapis.com/v0/b/{quote(bucket_name, safe='')}"
-        f"/o/{quote(object_name, safe='')}?alt=media&token={token}"
+    digest = package["sha256"]
+    release_tag = f"streamdex-sdxp-{plugin_id}-{safe_version}-{digest[:12]}"
+    package_url = _upload_github_release_asset(
+        package["data"],
+        release_tag,
+        safe_filename,
+        "application/vnd.streamdex.sdxp",
+        f"StreamDex Plugin {plugin_id} · v{safe_version}",
+        (
+            f"Originales SDXP1G-Paket für StreamDex.\n\n"
+            f"Plugin: {plugin_id}\nVersion: {safe_version}\n"
+            f"SHA-256: {digest}\nDateigröße: {package['size']} Bytes"
+        ),
     )
     return {
-        "package_url": url,
+        "package_url": package_url,
         "package_name": safe_filename,
-        "package_sha256": package["sha256"],
+        "package_sha256": digest,
         "package_size": package["size"],
         "package_format": "SDXP1G",
+        "package_storage": "github_release",
+        "package_release_tag": release_tag,
     }
-
 
 def publish_plugin(code, author, desc="", actor="Admin", details=None):
     """Veröffentlicht den aktuellen Code und archiviert den vorherigen Stand."""
@@ -389,7 +451,10 @@ def publish_plugin(code, author, desc="", actor="Admin", details=None):
     details = _dict(details)
     now_ms = int(time.time() * 1000)
     meta = dict(old_meta)
-    for package_field in ("package_url", "package_name", "package_sha256", "package_size", "package_format", "plugin_format"):
+    for package_field in (
+        "package_url", "package_name", "package_sha256", "package_size",
+        "package_format", "plugin_format", "package_storage", "package_release_tag",
+    ):
         meta.pop(package_field, None)
     meta.update({
         "name": str(details.get("name") or info.get("name") or pid).strip()[:60],
@@ -584,12 +649,24 @@ def render_admin_marketplace(actor="Support"):
         "Python-Plugins können nach der Installation mit weitreichenden Rechten auf dem PC und in StreamDex laufen. "
         "Die Codeprüfung ist nur eine Warnhilfe und keine Sicherheitsgarantie. Prüfe jede Datei vor der Veröffentlichung."
     )
-    if not _storage_bucket_name():
+    if not _github_storage_config()[0]:
         st.info(
-            "Bild-Uploads benötigen Firebase Storage. Ergänze in Streamlit Secrets "
-            "firebase_storage_bucket = dein-projekt.firebasestorage.app. "
-            "Alternativ kannst du eine HTTPS-Bild-URL verwenden."
+            "SDXP-Dateien und hochgeladene Marktplatzbilder werden über GitHub-Releases gespeichert. "
+            "Für Uploads fehlt noch das GitHub-Token in Streamlit Secrets. "
+            "Du kannst Titelbilder alternativ über eine HTTPS-URL einbinden."
         )
+        with st.expander("GitHub-Dateispeicher einrichten"):
+            st.markdown(
+                "Erstelle ein Fine-grained Personal Access Token nur für "
+                "[FreeSchok01/Daschboard](https://github.com/FreeSchok01/Daschboard) "
+                "mit **Contents: Read and write** und hinterlege es hier:"
+            )
+            st.code(
+                '[github]\ntoken = "github_pat_DEIN_TOKEN"\n'
+                'repository = "FreeSchok01/Daschboard"',
+                language="toml",
+            )
+            st.caption("Das Token bleibt serverseitig in Streamlit Secrets und wird nicht veröffentlicht.")
 
     published = _dict(db.reference("marketplace/index").get())
     st.markdown("### ⬆️ SDXP-Plugin veröffentlichen oder aktualisieren")

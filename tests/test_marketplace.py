@@ -333,3 +333,54 @@ def test_unpublish_removes_active_plugin_but_keeps_release_archive(memory_db):
     assert len(releases) == 2
     assert {item["version"] for item in releases.values()} == {"1.0.0", "1.1.0"}
     assert any(item.get("reason") == "unpublished" for item in releases.values())
+
+
+
+def test_sdxp_upload_uses_github_release_without_firebase_storage(monkeypatch):
+    raw = b"SDXP1G" + bytes(range(128))
+    upload = FakeUpload(raw, "raidmatch.sdxp")
+    captured = {}
+
+    monkeypatch.setattr(
+        admin_marketplace,
+        "_github_storage_config",
+        lambda: ("test-token", "FreeSchok01/Daschboard"),
+    )
+
+    def fake_asset(payload, tag, filename, content_type, title, body):
+        captured.update({
+            "payload": bytes(payload),
+            "tag": tag,
+            "filename": filename,
+            "content_type": content_type,
+        })
+        return (
+            "https://github.com/FreeSchok01/Daschboard/releases/download/"
+            f"{tag}/{filename}"
+        )
+
+    monkeypatch.setattr(admin_marketplace, "_upload_github_release_asset", fake_asset)
+
+    result = admin_marketplace.upload_plugin_package(upload, "raidmatch", "1.0.0")
+
+    assert captured["payload"] == raw
+    assert captured["filename"] == "raidmatch.sdxp"
+    assert captured["content_type"] == "application/vnd.streamdex.sdxp"
+    assert captured["tag"].startswith("streamdex-sdxp-raidmatch-1.0.0-")
+    assert result["package_url"].startswith(
+        "https://github.com/FreeSchok01/Daschboard/releases/download/"
+    )
+    assert result["package_storage"] == "github_release"
+    assert result["package_sha256"] == __import__("hashlib").sha256(raw).hexdigest()
+
+
+def test_public_marketplace_accepts_github_release_asset_urls():
+    valid = (
+        "https://github.com/FreeSchok01/Daschboard/releases/download/"
+        "streamdex-sdxp-raidmatch-1.0.0-abcd1234/raidmatch.sdxp"
+    )
+    invalid = "https://github.com/FreeSchok01/Daschboard/blob/main/raidmatch.sdxp"
+
+    assert public_marketplace._safe_package_url(valid) == valid
+    assert public_marketplace._safe_package_url(invalid) == ""
+    assert public_marketplace._safe_package_url("http://github.com/a/b/releases/download/x/y.sdxp") == ""
