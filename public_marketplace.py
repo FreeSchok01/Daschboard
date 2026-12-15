@@ -57,7 +57,6 @@ def load_public_plugins():
 
 
 def render_public_marketplace():
-    st.set_page_config(page_title="StreamDex Plugin-Marktplatz", page_icon="🧩", layout="wide")
     st.markdown("# 🧩 StreamDex Plugin-Marktplatz")
     st.markdown(
         "Entdecke Erweiterungen für StreamDex. Auf jeder Plugin-Seite findest du eine Beschreibung, "
@@ -113,7 +112,6 @@ def render_public_marketplace():
 
 
 def render_public_plugin_detail(plugin_id):
-    st.set_page_config(page_title="StreamDex Plugin", page_icon="🧩", layout="wide")
     if not ID_RE.fullmatch(str(plugin_id or "")):
         st.error("Diese Plugin-Adresse ist ungültig.")
         st.link_button("Zum Plugin-Marktplatz", "/?plugins=1")
