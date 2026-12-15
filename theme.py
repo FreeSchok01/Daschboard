@@ -332,6 +332,7 @@ def render_os_navigation(current="dashboard"):
         ("feedback", "✦ Feedback", "/?feedback=1"),
         ("community", "♧ Community", "/?community=1"),
         ("profile", "♙ Profil", "/?profile=1"),
+        ("plugins", "🧩 Plugins", "/?plugins=1"),
         ("ideas", "🧩 Tools", "/?ideas=1"),
         ("tour", "✦ Rundgang", "/?tour=1"),
     )
