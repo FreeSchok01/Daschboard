@@ -57,13 +57,14 @@ Die Plugin-ID und Versionsnummer müssen mit `PLUGIN_INFO` im `plugin.py` übere
 
 ## Versionen und Bilder
 
-Eine neue Veröffentlichung archiviert den vorherigen Metadatensatz und die bisherige Version unter `marketplace/releases/<id>/`. Beim Austausch eines SDXP1G-Pakets bleibt der vorherige Storage-Downloadlink in der archivierten Versionsmetadaten erhalten.
+Eine neue Veröffentlichung archiviert den vorherigen Metadatensatz und die bisherige Version unter `marketplace/releases/<id>/`. Beim Austausch eines SDXP1G-Pakets bleibt der vorherige GitHub-Release-Downloadlink in den archivierten Versionsmetadaten erhalten.
 
-Titelbild und bis zu sechs Screenshots können getrennt hochgeladen werden. Bilddateien werden vor dem Upload optimiert; SDXP-Paketdateien dagegen nicht verändert.
+Titelbild und bis zu sechs Screenshots können getrennt hochgeladen werden. Bilddateien werden vor dem Upload optimiert und als Assets im stabilen Plugin-Bilder-Release abgelegt; SDXP-Paketdateien werden dagegen nicht verändert.
 
 ## Datenstruktur
 
 - `marketplace/index/<id>`: öffentliche Plugin-Metadaten und aktueller SDXP1G-Downloadlink
 - `marketplace/code/<id>`: bisheriger Python-Quelltext-Endpunkt für kompatible ältere Plugins
 - `marketplace/releases/<id>/<push-key>`: archivierte Metadaten und bisherige Versionen
-- Firebase Storage `marketplace/packages/<id>/`: originale SDXP1G-Dateien
+- GitHub-Releases `streamdex-sdxp-<id>-<version>-<sha>`: originale SDXP1G-Dateien
+- GitHub-Release `streamdex-marketplace-assets-<id>`: optimierte Titelbilder und Screenshots
